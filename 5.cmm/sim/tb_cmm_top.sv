@@ -485,7 +485,7 @@ module tb_cmm_top;
         mbus_rstn = 1;
         #1000;
 
-        // P0: rst_sync scan bypass is a real DFT function, not a tie-off.
+        // P0: fusa_rst_sync scan bypass is a real DFT function, not a tie-off.
         // Raw reset must assert/release rstn_s immediately in scan mode;
         // afterwards let the synchronizer refill before returning to normal.
         scan_mode = 1;

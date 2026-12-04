@@ -16,7 +16,7 @@
 | hang_prot_recover | TB-A P5–P8（2a/2b 读写挂起→自动退出）、P10 | 100%（s_in_rst 三条路径：强制进入/s_force槽清除/延迟退出全部走到） |
 | hang_prot_bdry_in | TB-B P3–P8（读1b/写1a/写1b/延迟退出/块内孤儿/注错） | 100% 语句/分支 |
 | hang_prot_core（原 gen） | 两 TB 的 r2a/r2r 超时 + tb_hang_prot_gen_wrap（阈值编程/W1C/读回） | ≈100% |
-| regfile / reg_wrap | 两 TB 的 mbus 配置、SCMCNTRL 键控（QSR_REL/TO_CLR）、SCMOTD 读回；gen TB 的 W1C | 见 §3 缺口 |
+| regfile / reg_wrap | 两 TB 的 mbus 配置、SCMCNTRL 键控（QSR_REL/TO_CLR）、SCMOTD 读回；gen TB 的 W1C；三 TB 寄存器完整性扫描段的空洞 0x34..0xF8 逐偏移读 0 + 别名写守卫（2026-12-03 偏移译码修复，`range_ok` 覆盖 `addr[7:2]`） | 见 §3 缺口 |
 
 ## 2. FSM / 关键分支点核对
 

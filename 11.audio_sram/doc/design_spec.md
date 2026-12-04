@@ -19,6 +19,12 @@
 > `p = ^{addr, data}` —— 零存储/零周期新增读侧错行检出 (§3/§4)。
 > 风格: 全仓统一 rtl-coding-style (GRLIB two-process / logic / 例化对齐 /
 > 公共单元单一源)。
+> **2026-12-03 mbus 偏移译码修复**: 范围检查覆盖 `addr[7:2]`
+> (`range_ok = (addr[7:2] <= 0x08) || id_sel`), 0x24..0xFB 整段为保留空洞
+> (读 0 / 写忽略 / 不发起 CDC 命令)。修前只比 `wsel = addr[5:2]`, `addr[7:6]`
+> 不受检, 0x40/0x80/0xC0 起的偏移**镜像**到 0x00..0x20 —— 地址线翻转可把本应
+> 落空洞的访问变成对真实寄存器的写 (关监控 / 布防注错 / 改计数器)。TB 新增
+> T14b (空洞守卫); 回归 **318 checks** 全绿, 结构排除后五指标 100.00 (§8)。
 
 ---
 
@@ -67,11 +73,11 @@ CDC 全部收编在 regfile 内 (规则 23):
 - **忙丢显性化**: mbus 零等待不停等 —— busy 时到达的合法写丢弃 +
   `WR_DROPPED` 粘滞 (STA_CDC[1] W1C), `CFG_BUSY` (STA_CDC[0]) 可 poll;
   sram_clk 停摆期间写被丢且 busy 挂起可见。
-- **复位** (规则 26): 同步器收编在 top, 双 `rst_sync` 分路; `mbus_rstn`
+- **复位** (规则 26): 同步器收编在 top, 双 `fusa_rst_sync` 分路; `mbus_rstn`
   在 mbus 域裸用。`sram_rstn` 经 `u_sram_rst` 同步到 `sram_clk`, 输出
   `sram_rstn_s` 喂 core 引擎; `mbus_rstn` 另经 `u_sram_reg_rst` 同步到
   `sram_clk`, 输出 `sram_reg_rstn` 喂 regfile sram 域, regfile 内不再
-  例化 `rst_sync`。`sram_rstn` 单独复位时 regfile sticky/影子保留
+  例化 `fusa_rst_sync`。`sram_rstn` 单独复位时 regfile sticky/影子保留
   (故障不丢); `scan_mode` 拉到 top (两路 DFT 旁路)。
 
 ## 3. 编码 (33,32) 单校验位偶奇偶 (v3.1 地址折入)
@@ -131,6 +137,12 @@ parity 无纠正值可回写, "洗刷" 语义自然消失:
 
 ## 6. 寄存器地图 (mbus, addr[15:8]=IDX, [7:0] 偏移)
 
+**偏移译码 (2026-12-03 修复)**: 合法偏移只有 0x00..0x20 与 0xFC (ID);
+**0x24..0xFB 整段为保留空洞 —— 读 0 / 写忽略 / 不发起 CDC 命令**。
+`range_ok = (addr[7:2] <= 0x08) || id_sel` 覆盖全部偏移位; 修前只比
+`wsel = addr[5:2]` (4 位), `addr[7:6]` 不参与译码, 0x40/0x80/0xC0 起的偏移
+镜像到低地址寄存器 (T14 的"未映射 0x24"只盖了低半区)。
+
 | 偏移 | 名称 | 类型 | 位域 |
 | --- | --- | --- | --- |
 | 0x00 | CFG_EN | RW | [3:0] 监控使能 4bit 码 (复位 1111, 非法默认开); mbus image + sram 影子 |
@@ -168,7 +180,7 @@ mbus 读出面 ~2 拍同步延迟。
    目标); REGST 逐组注错 (image+shadow 两域同施) + PAR_SELFTEST
    自测锁存 + rpar=^rdata 读回程校验。
 4. **CDC 加固** (规则 23): ia 握手两域同施 / 在途奇偶双件 / 忙丢显性化
-   (WR_DROPPED + CFG_BUSY poll) / 影子双门复检 / top 双 rst_sync 分路
+   (WR_DROPPED + CFG_BUSY poll) / 影子双门复检 / top 双 fusa_rst_sync 分路
    (规则 26, §2) / scan_mode 旁路拉到 top。
 5. **ESM 三对双轨** (规则 13+25): esm_err (监控职责错误: |STA_ERR =
    PERR_DET | PERR_ORG 有机检出), esm_fault (监视器自身故障: CNT_DUP |
@@ -183,7 +195,7 @@ mbus 读出面 ~2 拍同步延迟。
 
 ## 8. 验证 (tb_audio_sram, T0–T18, 双时钟 #21/#33 非整数比)
 
-T0 复位极性 + rst_sync scan 旁路 / T1 复位默认值 (+ID 5AFE_A002,
+T0 复位极性 + fusa_rst_sync scan 旁路 / T1 复位默认值 (+ID 5AFE_A002,
 STA_CDC) / T2 CFG_EN 编码 / T3 前端基础读写 / T4 注错三重门 (单通道) /
 T5 数据位注入 (检出+原始交付+计数+快照+无写回重复计数+重写自愈) /
 T6 校验位注入 (pos=33, 数据原样) / **T7 同字双比特盲区负向确认**
@@ -196,15 +208,29 @@ err 面; STA_FAULT 静默) / T9 屏蔽语义 (关注错后重读补报 ORG) /
 T10 监控关 (上报门控/交付不门控) / T11 REGST 逐组自检 (0..6,
 image+shadow 两域, 各组治愈 idiom) / T12 PAR_SELFTEST 签名 /
 T13 命令在途奇偶 (PERR5; 在途事件走 esm_fault 轨, STA_FAULT[1]
-CMD_PAR 镜像可查) / T14 静默用例 / T15 4bit SEC force 注入
+CMD_PAR 镜像可查) / T14 静默用例 / **T14b 高半区空洞守卫** (2026-12-03:
+0x24..0xF8 逐偏移读 0 + ID@0xFC 仍可译码; 向 0x40/0x44/0x5C 写"若别名就
+生效"的合法值 → CFG_EN/CFG_INJ/CNT_ERR 与影子不动、锁存命令
+`{wsel_q, wdata_q}` 不变; 62 checks, 变异检查旧译码下 24 处错) /
+T15 4bit SEC force 注入
 (image 1bit 纠正写回+影子隔离 / 影子 2bit 平局默认关+release 不回存
 +SW 重写恢复) / T16 计数器 Q/Q_n force 自检 (**STA_FAULT[0] CNT_DUP
 → esm_fault 轨**) + SW 写 / T17 CDC (忙窗口第二写丢弃+WR_DROPPED
 W1C (忙丢 → esm_fault 轨) / sram_clk 停摆 busy 挂起可见+停摆写丢弃+
 恢复命令落地且丢弃值永不落地) / T17b FLT_SELFTEST keyed 源级注入
-(STA_FAULT[31]+esm_fault, 无 key 忽略, W1C bit31 清) / T18 收尾。
+(STA_FAULT[31]+esm_fault, 无 key 忽略, W1C bit31 清) / T18 收尾 /
+T19 总线/地址/数据条件与翻转扫描 / T20 CFG_INJ pos 值域穷举 / T21 计数器
+饱和与最大出错地址 / T22 dec4 关码单比特纠正 (两域) / T23 在途奇偶与
+副本 FI / T24 逐 reg_wrap 反相副本 FI / T25 整复位重断言。
 全程 rpar 契约 + 三对双轨互补在线监视。**179 checks 全绿**
-(2026-11-13 三轨统一改版后复绿, VM VCS 实测)。
+(2026-11-13 三轨统一改版后复绿, VM VCS 实测; T19–T25 为其后追加,
+本文至此补记)。
+
+**2026-12-03 复测 (mbus 偏移译码修复后, 工作区真实公共单元)**:
+**318 checks** 全绿 = 修复前实测基线 256 (T0–T25) + T14b 62;
+`sim/run_vcs.sh` 自检的 PASS 行检查数同步改为 318。结构排除后
+SCORE / LINE / COND / TOGGLE / BRANCH = 100.00 ×5 (原始 89.29 / 94.79 /
+100.00 / 72.15 / 90.23), 修复前后逐项相同。
 
 ## 9. 宏选型要求与未保护残余 (safety case 输入)
 

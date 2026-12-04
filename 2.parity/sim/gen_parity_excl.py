@@ -358,7 +358,7 @@ def tgl_family(scope, sig, dom):
                             and max(bits) <= 31, "NUM_CORE_ZERO_EXT")
         if base in DATA_SIGS and leaf in ERR_FOLLOWERS and dom == "I":
             return const_if(side_half(path, bits), "SIDE_GEN_HALF")
-    if mod == "rst_sync" and base == "scan_mode":
+    if mod == "fusa_rst_sync" and base == "scan_mode":
         return const_if(bits is None, "SCAN_MODE_TIE0")
     return None
 
@@ -513,7 +513,8 @@ def cond_row_parts(text):
 
 def condition_proof(h, scope, consts):
     # Ternary scan bypass: scan_mode is tied to zero at every parity instance.
-    if base_module(scope) == "rst_sync" and h["line"] == 109 and h["vec"] == "1":
+    # (line 37 = scan mux of the DG_SIM branch in common_modules/rtl/fusa_rst_sync.sv)
+    if base_module(scope) == "fusa_rst_sync" and h["line"] == 37 and h["vec"] == "1":
         return "SCAN_MODE_TIE0"
     vec = h["vec"]
     operands = list(h.get("terms", [])) or split_operands(h["expr"], len(vec))
@@ -590,7 +591,7 @@ def line_proof(h, scope):
 
 def branch_proof(h, scope):
     mod = base_module(scope)
-    if mod == "rst_sync" and h["line"] == 109 and h["vec"] == "1":
+    if mod == "fusa_rst_sync" and h["line"] == 37 and h["vec"] == "1":
         return "SCAN_MODE_TIE0"
     if mod != "reg_wrap" or h["line"] != 100:
         return None
@@ -659,7 +660,7 @@ def write_el(path, title, blocks, metric):
         f.write("// NUM_CORE_ZERO_EXT/READ_MUX_CONSTANT: NUM_CORE=2 and fixed read-mux zero legs.\n")
         f.write("// FOLLOWER_WR_TIE1: follower reg_wrap wr=1'b1 (no-write branch is dead).\n")
         f.write("// WR_SELFTEST_ADDR_MUTEX: wr and REG_SELFTEST register decodes are mutually exclusive.\n")
-        f.write("// SCAN_MODE_TIE0: every rst_sync scan_mode input is tied to 1'b0.\n")
+        f.write("// SCAN_MODE_TIE0: every fusa_rst_sync scan_mode input is tied to 1'b0.\n")
         f.write("// DW64_EDC_SLOT: DW=64 EDC injection slots lie in the zero-extended region.\n")
         if metric == "cond":
             f.write("// CONST_OPERAND_CONTRADICTION: each excluded condition vector contains\n")

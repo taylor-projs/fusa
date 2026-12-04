@@ -745,6 +745,6 @@ MODULE: reg_wrap ( parameter W=4,RESET=0 )
 Toggle dup_err "logic dup_err"
 
 CHECKSUM: "3763488821 2720923057"
-MODULE: rst_sync
+MODULE: fusa_rst_sync
 Toggle scan_mode "logic scan_mode"
 

@@ -52,6 +52,9 @@
 //   计数器读出面为 sync_2dff 诊断副本 (本体在 sram 域已 Q/Q_n 保护).
 //
 // mbus 地址 ([15:8]=实例号 IDX, [7:0]=偏移, 32bit):
+//   合法偏移 = 0x00..0x20 + 0xFC (ID); 0x24..0xFB 为保留空洞
+//   (读 0 / 写忽略 / 不发起 CDC 命令). 2026-12-03: 范围检查覆盖
+//   addr[7:2], 此前 addr[7:6] 不受检 (0x40/0x80/0xC0 起镜像低地址寄存器).
 //   0x00 CFG_EN     RW   [3:0] 监控使能 (检出事件上报门控), 4bit 编码
 //                          (1111/0000 非法整写拒; 1bit 错解码纠正写回,
 //                          平局默认开 fail-visible); 复位 1111. 门控在
@@ -127,7 +130,7 @@
 //
 // 复位: rstn (mbus 域) 裸复位不做同步; sram 域复位 sram_rstn 由设计 top
 //   的 u_sram_reg_rst 同步 mbus_rstn 到 sram_clk 后下发 (规则 26, 本模块
-//   不再自行例化 rst_sync) —— sram 域单独复位时 sticky/影子保留 (故障不丢).
+//   不再自行例化 fusa_rst_sync) —— sram 域单独复位时 sticky/影子保留 (故障不丢).
 //   SYNC_STAGE = 全部跨域同步链级数 (2|3).
 // ============================================================================
 module audio_sram_regfile #(
@@ -224,8 +227,8 @@ module audio_sram_regfile #(
       end
    endfunction
 
-   // sram 域复位 sram_rstn 由设计 top 的 rst_sync 下发 (规则 26: 复位同步
-   //   收编在单设计 top, 本模块只吃同步后的复位, 不再自行例化 rst_sync)
+   // sram 域复位 sram_rstn 由设计 top 的 fusa_rst_sync 下发 (规则 26: 复位同步
+   //   收编在单设计 top, 本模块只吃同步后的复位, 不再自行例化 fusa_rst_sync)
 
    //--------------------------------------------------------------------------
    // mbus 叶译码 (零等待, 无 wait/error 通道; wsel = addr[5:2])
@@ -236,8 +239,12 @@ module audio_sram_regfile #(
    assign inst_ok = (addr[15:8] == IDX[7:0]);
    logic id_sel;
    assign id_sel = (addr[7:0] == 8'hFC);          // ID (殿后)
+   // 2026-12-03 修复: 范围检查覆盖 addr[7:2] 全部偏移位. 修前只比
+   //   wsel (=addr[5:2]) <= 8, addr[7:6] 不受检 -> 0x40/0x80/0xC0 起的偏移
+   //   镜像到 0x00..0x20 (地址线翻转可把落空洞的访问变成对真实寄存器的写).
+   //   0x24..0xFB 现为空洞: 读 0 / 写忽略 / 不发起 CDC 命令.
    logic range_ok;
-   assign range_ok = (wsel <= 4'd8) || id_sel;    // 0x00..0x20 + 0xFC
+   assign range_ok = (addr[7:2] <= 6'h08) || id_sel;    // 0x00..0x20 + 0xFC
    logic ro_reg;
    assign ro_reg = (wsel == 4'd6) || id_sel;      // STA_LAT / ID
    logic addr_ok;
@@ -313,9 +320,8 @@ module audio_sram_regfile #(
    logic ack_t_s2;
 
    sync_2dff #(
-      .WIDTH  (1          ),
-      .RST_VAL(1'b0       ),
-      .STAGES (SYNC_STAGE)
+      .WIDTH (1          ),
+      .STAGES(SYNC_STAGE )
    ) u_ack_sync (
       .clk (clk       ),
       .rstn(rstn      ),
@@ -451,9 +457,8 @@ module audio_sram_regfile #(
    //--------------------------------------------------------------------------
    logic req_t_s2;
    sync_2dff #(
-      .WIDTH  (1          ),
-      .RST_VAL(1'b0       ),
-      .STAGES (SYNC_STAGE)
+      .WIDTH (1          ),
+      .STAGES(SYNC_STAGE )
    ) u_req_sync (
       .clk (sram_clk ),
       .rstn(sram_rstn),
@@ -701,9 +706,8 @@ module audio_sram_regfile #(
    logic sflt_en, sflt_inj, sflt_st_err, sflt_st_flt, sflt_st_lat;
 
    sync_2dff #(
-      .WIDTH  (5          ),
-      .RST_VAL(5'b0       ),
-      .STAGES (SYNC_STAGE)
+      .WIDTH (5          ),
+      .STAGES(SYNC_STAGE )
    ) u_flt_sync (
       .clk (clk                                                          ),
       .rstn(rstn                                                         ),
@@ -800,9 +804,8 @@ module audio_sram_regfile #(
    logic [15:0] cnt_s2;
 
    sync_2dff #(
-      .WIDTH  (16  ),
-      .RST_VAL(16'h0),
-      .STAGES (2   )
+      .WIDTH (16  ),
+      .STAGES(2   )
    ) u_cnt_sync (
       .clk (clk        ),
       .rstn(rstn       ),

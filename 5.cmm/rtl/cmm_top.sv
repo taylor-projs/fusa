@@ -148,11 +148,8 @@ module cmm_top #(
 
     // 复位同步收编在本顶层 (规则 26): mbus_rstn 同步到 clk_ref -> ref_rstn_s,
     //   整个 clk_ref 域 (core FSM + regfile 影子/sticky) 单一复位源, 下层不再
-    //   自行例化 rst_sync (ref 域无独立裸复位, 同 dup_ctrl).
-    rst_sync #(
-        .SYNC_LVL_NUM(2   ),
-        .DEF_VAL     (1'b0)
-    ) u_ref_rst (
+    //   自行例化 fusa_rst_sync (ref 域无独立裸复位, 同 dup_ctrl).
+    fusa_rst_sync u_ref_rst (
         .clk      (clk_ref   ),
         .rstn     (mbus_rstn ),
         .scan_mode(scan_mode ),

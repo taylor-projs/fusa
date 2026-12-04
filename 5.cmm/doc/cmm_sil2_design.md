@@ -83,7 +83,7 @@ doc/
 
 - `mbus_rstn` is the single external raw async reset for the whole monitor.
   The mbus domain uses it directly (no synchronizer). In `cmm_top`,
-  `u_ref_rst` (`rst_sync`) derives `ref_rstn_s` from `mbus_rstn` with
+  `u_ref_rst` (`fusa_rst_sync`) derives `ref_rstn_s` from `mbus_rstn` with
   async-assert / sync-release into the selected `clk_ref` (`scan_mode` DFT
   bypass). `ref_rstn_s` is the sole reset for the entire ref domain — core
   FSM/state and regfile config shadows/sticky state (`cmm_regfile.rst_ref_n`)

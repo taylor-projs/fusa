@@ -29,11 +29,15 @@
 //   (本体在 axi 域已 Q/Q_n 保护).
 //
 // mbus 地址 ([15:8]=实例号 IDX, [7:0]=偏移, 32bit):
+//   合法偏移 = 0x00..0x3C + 0xFC (ID); 0x40..0xFB 为保留空洞
+//   (读 0 / 写忽略, 不发起 CDC 命令). v4.6: 范围检查覆盖 addr[7:2],
+//   此前 addr[7] 不受检 (0x80..0xBC 别名到 0x00..0x3C).
 //   0x00 CFG_EN     RW   [3:0] 监控使能 4bit 码 (复位 1111 非法默认开);
 //   0x04 CFG_INJ1   RW   [7:4] key=1010; [3:0] 注错使能 4bit 码 (复位 0000
-//                          默认关); [19:11] 汉明位置 1..266 (9bit); [10:8] 保留写 0;
-//                          [18:11] 汉明位置 1..136, 137=总校验位.
-//                          [31:19] 保留写 0.
+//                          默认关); [19:11] 汉明位置 1..266 (9bit, 266=p);
+//                          [10:8] 保留写 0. 读回 = [19:0] 上次合法写入值
+//                          (key 原值; 码字段已 SEC 纠正), [31:20] 读 0.
+//                          v4.6 修: image 保存范围 [18:0]->[19:0].
 //   0x08 CFG_INJ2   RW   同构第二注错通道 (同字两位 = 双比特注入).
 //   0x0C STA_ERR    RW1C [0] CERR [1] DERR [2] DERR_ORG 有机不可纠 (注错
 //                          期间屏蔽; 2026-11-13 自 fault 面迁入 —— 有机
@@ -62,11 +66,12 @@
 //   0x20 CNT_CERR   RW   [15:0] 可纠事件计数 (饱和, Q/Q_n 自检).
 //   0x24 CNT_DERR   RW   [15:0] 不可纠事件计数.
 //   0x28 STA_CDC    RW1C/R [0] CFG_BUSY (RO) [1] WR_DROPPED (W1C).
-//   0x2C STA_INIT   RO   [0] INIT_BUSY [1] INIT_DONE (首次扫片完成粘滞).
-//   0x30 CFG_CTRL   RW(key) [7:4] key=1010; [1] BYPASS 运行时 ECC+RMW 旁路
-//                          (粘滞, 读回; 影子经握手跨域, core 检测模式切换
-//                          自动全片重扫); [0] INIT_REQ 重扫脉冲 (读回 0;
-//                          经握手跨域, axi 域复检 key).
+//   0x2C STA_INIT   RO   [0] INIT_BUSY [1] INIT_DONE (v4.5: 最近一次 SW 扫片完成; INIT_REQ 清, 扫完置, 复位 0).
+//   0x30 CFG_CTRL   RW(key) [7:4] key=1010; [3:0] ECC 使能码字 (v4.5:
+//                          0000=ECC 关/bypass 复位默认, 1111=ECC 开; 写入
+//                          即生效, SEC 纠正写回, 平局->开); [8] INIT_REQ
+//                          SW 扫片脉冲 (全片写零, 按当前模式编码; 读 0;
+//                          硬件从不自动扫片). 例: FuSa 0xAF 后 0x1AF.
 //   0x34 STA_EXC    RO   [0] EXCL_SET 独占监视器有效.
 //   0x38 SNAP_CMD   RO   [31:0] v4.0 毒命令词低 32b (cmdq 头词奇偶失配
 //                          消费拍锁存, 复位清; 诊断证据非控制面).
@@ -95,7 +100,7 @@
 //
 // 复位: rstn (mbus 域) 裸复位不做同步; axi 域复位 axi_rstn 由设计 top
 //   的 u_axi_reg_rst 同步 mbus_rstn 到 axi_clk 后下发 (规则 26, 本模块
-//   不再自行例化 rst_sync) —— axi 域单独复位时 sticky/影子保留 (故障不丢).
+//   不再自行例化 fusa_rst_sync) —— axi 域单独复位时 sticky/影子保留 (故障不丢).
 // ============================================================================
 module axi2sram_ctrl_regfile #(
    parameter integer IDX        = 0,     // mbus 实例号 (addr[15:8])
@@ -126,8 +131,8 @@ module axi2sram_ctrl_regfile #(
    output logic        inj2_on,
    output logic [8:0]  inj2_pos,
 
-   output logic        init_req,   // keyed SW 重扫脉冲 (1 axi 拍)
-   output logic        bypass,     // 运行时 ECC+RMW 旁路 (CFG_CTRL[1] 影子)
+   output logic        init_req,   // keyed SW 扫片请求脉冲 (1 axi 拍)
+   output logic        bypass,     // 运行时 ECC+RMW 旁路 (CFG_CTRL[3:0] 码字影子, 即时生效)
    output logic        dp_test,    // keyed 数据面防护自检脉冲 (CFG_REGST[6], 1 axi 拍)
 
    // sta <- core (axi 域电平/脉冲)
@@ -209,7 +214,7 @@ module axi2sram_ctrl_regfile #(
 
    // axi 域复位 axi_rstn 由设计 top 的 u_axi_reg_rst 同步 mbus_rstn 下发
    //   (规则 26: 复位同步收编在单设计 top, 本模块只吃同步后的复位, 不再
-   //   自行例化 rst_sync)
+   //   自行例化 fusa_rst_sync)
 
    //--------------------------------------------------------------------------
    // mbus 叶译码 (零等待; wsel = addr[6:2], v4.0 加宽 5 位纳 0x38/0x3C 快照)
@@ -221,7 +226,10 @@ module axi2sram_ctrl_regfile #(
    logic id_sel;
    assign id_sel = (addr[7:0] == 8'hFC);          // ID (殿后)
    logic range_ok;
-   assign range_ok = (wsel <= 5'd15) || id_sel;   // 0x00..0x3C + 0xFC
+   // v4.6: 范围检查覆盖 addr[7:2] 全部偏移位. 修前只比 wsel (=addr[6:2])
+   //       <= 15, addr[7] 不受检 -> 0x80..0xBC 别名到 0x00..0x3C: 地址线
+   //       addr[7] 翻转可把本应落空洞的访问变成对真实寄存器的写.
+   assign range_ok = (addr[7:2] <= 6'h0F) || id_sel;   // 0x00..0x3C + 0xFC
    logic ro_reg;
    assign ro_reg = (wsel == 5'd7) || (wsel == 5'd11) || (wsel == 5'd13)
                    || (wsel == 5'd14) || (wsel == 5'd15) || id_sel;
@@ -303,9 +311,8 @@ module axi2sram_ctrl_regfile #(
    logic ack_t_s2;
 
    sync_2dff #(
-      .WIDTH  (1          ),
-      .RST_VAL(1'b0       ),
-      .STAGES (SYNC_STAGE)
+      .WIDTH (1          ),
+      .STAGES(SYNC_STAGE )
    ) u_ack_sync (
       .clk (clk       ),
       .rstn(rstn      ),
@@ -348,10 +355,12 @@ module axi2sram_ctrl_regfile #(
                       && (wdata[7:4] == LP_INJ_WR_KEY)
                       && ((wdata[3:0] == 4'b1111) || (wdata[3:0] == 4'b0000));
 
-   // CFG_CTRL: key (任何 [0] 值都记录 image, INIT_REQ 位经 axi 域译码)
+   // CFG_CTRL: key + 4bit ECC 使能码字 (v4.4: [3:0] 码字, 0000=ECC 关/
+   // bypass 默认, 1111=ECC 开; 非法码整写拒绝). [8] = INIT_REQ 脉冲。
    logic ctrl_accept;
    assign ctrl_accept = wr_fire && (wsel == 5'd12)
-                        && (wdata[7:4] == LP_INJ_WR_KEY);
+                        && (wdata[7:4] == LP_INJ_WR_KEY)
+                        && ((wdata[3:0] == 4'b1111) || (wdata[3:0] == 4'b0000));
 
    // STA_CDC: bit1 W1C
    logic cdc_w1c;
@@ -439,9 +448,8 @@ module axi2sram_ctrl_regfile #(
    //--------------------------------------------------------------------------
    logic req_t_s2;
    sync_2dff #(
-      .WIDTH  (1          ),
-      .RST_VAL(1'b0       ),
-      .STAGES (SYNC_STAGE)
+      .WIDTH (1          ),
+      .STAGES(SYNC_STAGE )
    ) u_req_sync (
       .clk (axi_clk ),
       .rstn(axi_rstn),
@@ -480,10 +488,12 @@ module axi2sram_ctrl_regfile #(
    assign cfg2_wr = req_edge && (r_mb.wsel_q == 5'd2)
                     && inj_key_ok && cw_ok;
 
-   // CFG_CTRL -> init_req 脉冲 (key 复检 + INIT_REQ 位)
+   // CFG_CTRL -> init_req 脉冲 (key + 合法码字复检 + INIT_REQ 位 [8])
    assign init_req = req_edge && (r_mb.wsel_q == 5'd12)
                      && (r_mb.wdata_q[7:4] == LP_INJ_WR_KEY)
-                     && r_mb.wdata_q[0];
+                     && ((r_mb.wdata_q[3:0] == 4'b1111)
+                         || (r_mb.wdata_q[3:0] == 4'b0000))
+                     && r_mb.wdata_q[8];
 
    // CFG_REGST[6] -> dp_test 自检脉冲 (key 复检; 同一命令格式, 无独立
    // 影子寄存器 —— 在途奇偶由组 6/7 lane 保护)。非侵入: 只点亮事件面
@@ -648,31 +658,43 @@ module axi2sram_ctrl_regfile #(
    );
 
    //--------------------------------------------------------------------------
-   // CFG_CTRL[1] BYPASS 影子 (axi 域; 运行时 ECC+RMW 旁路). 模式切换由
-   // core 检测影子与扫片模式不等自动全片重扫承接 (码字/裸数据格式不混存).
-   // 语义: 粘滞配置 —— 未带 key 或被忙丢的写不影响影子; flt 并入 g8 组.
+   // CFG_CTRL[3:0] ECC 使能码字影子 (axi 域; v4.4)
+   //   4bit 码 (d=4): 0000=ECC 关 (=bypass, 复位默认, 非 FuSa 产品零配置) /
+   //   1111=ECC 开 (FuSa)。单 bit 错最近邻纠正并写回; 平局 (2 个 1) 按
+   //   rule 11 向"保护使能"侧解码 (ECC 开, fail-visible)。
+   //   v4.5: 写入即生效 (core byp_swp 逐拍跟随); 硬件从不自动扫片 ——
+   //   ECC 刷新 (全片写零码字) 一律 SW 经 INIT_REQ [8] 触发。
    //--------------------------------------------------------------------------
    logic cfg12_wr;
    assign cfg12_wr = req_edge && (r_mb.wsel_q == 5'd12)
-                     && (r_mb.wdata_q[7:4] == LP_INJ_WR_KEY);
-   logic byp_sh;
-   logic flt_byp_a;
+                     &&  (r_mb.wdata_q[7:4] == LP_INJ_WR_KEY)
+                     && ((r_mb.wdata_q[3:0] == 4'b1111) || (r_mb.wdata_q[3:0] == 4'b0000));
+   logic [3:0] byp_sh;
+   logic [3:0] byp_wa;
+   logic       byp_wr;
+   logic       flt_byp_a;
+
+   dec4_t byp_dec_s;
+   assign byp_dec_s = dec4(byp_sh, 1'b1);
+   assign byp_wa    = cfg12_wr ? r_mb.wdata_q[3:0]
+                               : (byp_dec_s.on ? 4'b1111 : 4'b0000);
+   assign byp_wr    = cfg12_wr || byp_dec_s.fix;
 
    reg_wrap #(
-      .W    (1   ),
-      .RESET(1'b0)
+      .W    (4      ),
+      .RESET(4'b0000)                // v4.4: 0000 = ECC 关 = bypass 默认
    ) u_c_byp (
       .clk         (axi_clk                                ),
       .rst_n       (axi_rstn                              ),
-      .wdata       (r_mb.wdata_q[1]                       ),
-      .wr          (cfg12_wr                              ),
+      .wdata       (byp_wa                                ),
+      .wr          (byp_wr                                ),
       .rdata       (byp_sh                                ),
       .selftest_key(reg_st_a && (r_mb.wdata_q[11:8] == 4'd8)),
       .flt         (flt_byp_a                             ),
       .flt_w1c     (par_wrc_a && r_mb.wdata_q[10]         )
    );
 
-   assign bypass = byp_sh;
+   assign bypass = ~byp_dec_s.on;    // bypass = ECC 关
 
    //--------------------------------------------------------------------------
    // STA_ERR / STA_FAULT 事件粘滞 (axi 域跟随型; 有机位注错/自检屏蔽)
@@ -763,9 +785,8 @@ module axi2sram_ctrl_regfile #(
    logic sflt_en, sflt_i1, sflt_i2, sflt_st_err, sflt_st_flt, sflt_st_lat, sflt_byp;
 
    sync_2dff #(
-      .WIDTH  (7          ),
-      .RST_VAL(7'b0       ),
-      .STAGES (SYNC_STAGE)
+      .WIDTH (7          ),
+      .STAGES(SYNC_STAGE )
    ) u_flt_sync (
       .clk (clk                                                                        ),
       .rstn(rstn                                                                       ),
@@ -886,9 +907,8 @@ module axi2sram_ctrl_regfile #(
    logic [15:0] dc_s2;
 
    sync_2dff #(
-      .WIDTH  (16  ),
-      .RST_VAL(16'h0),
-      .STAGES (2   )
+      .WIDTH (16  ),
+      .STAGES(2   )
    ) u_cc_sync (
       .clk (clk        ),
       .rstn(rstn       ),
@@ -897,9 +917,8 @@ module axi2sram_ctrl_regfile #(
    );
 
    sync_2dff #(
-      .WIDTH  (16  ),
-      .RST_VAL(16'h0),
-      .STAGES (2   )
+      .WIDTH (16  ),
+      .STAGES(2   )
    ) u_dc_sync (
       .clk (clk        ),
       .rstn(rstn       ),
@@ -915,9 +934,8 @@ module axi2sram_ctrl_regfile #(
    logic [15:0] sn_w_s2;
 
    sync_2dff #(
-      .WIDTH  (32  ),
-      .RST_VAL(32'h0),
-      .STAGES (SYNC_STAGE)
+      .WIDTH (32        ),
+      .STAGES(SYNC_STAGE)
    ) u_sn_cmd_sync (
       .clk (clk     ),
       .rstn(rstn    ),
@@ -926,9 +944,8 @@ module axi2sram_ctrl_regfile #(
    );
 
    sync_2dff #(
-      .WIDTH  (16  ),
-      .RST_VAL(16'h0),
-      .STAGES (SYNC_STAGE)
+      .WIDTH (16        ),
+      .STAGES(SYNC_STAGE)
    ) u_sn_w_sync (
       .clk (clk   ),
       .rstn(rstn  ),
@@ -956,20 +973,29 @@ module axi2sram_ctrl_regfile #(
                             : {28'h0, (en_dec_i.on ? 4'b1111 : 4'b0000)};
    assign en_wr = en_accept || en_dec_i.fix;
 
-   assign i1_w  = i1_accept ? {13'h0, wdata[18:0]}
-                            : {13'h0, i1_r[18:11], i1_r[10:9], i1_r[8],
+   // image 保存 [19:0]: pos 9bit [19:11] 全宽入奇偶保护 (v4.6 修: v4.1 起
+   // pos 加宽到 9bit 但 image 仍只存 [18:0], pos[8]=1 的配置 (>=256, 含
+   // p 位 266) 读回变成 pos-256, 且纠正写回会把 pos[8] 清掉).
+   assign i1_w  = i1_accept ? {12'h0, wdata[19:0]}
+                            : {12'h0, i1_r[19:11], i1_r[10:9], i1_r[8],
                                i1_r[7:4],
                                (i1_dec_i.on ? 4'b1111 : 4'b0000)};
    assign i1_wr = i1_accept || i1_dec_i.fix;
 
-   assign i2_w  = i2_accept ? {13'h0, wdata[18:0]}
-                            : {13'h0, i2_r[18:11], i2_r[10:9], i2_r[8],
+   assign i2_w  = i2_accept ? {12'h0, wdata[19:0]}
+                            : {12'h0, i2_r[19:11], i2_r[10:9], i2_r[8],
                                i2_r[7:4],
                                (i2_dec_i.on ? 4'b1111 : 4'b0000)};
    assign i2_wr = i2_accept || i2_dec_i.fix;
 
-   assign ctrl_w  = ctrl_accept ? {24'h0, wdata[7:0]} : ctrl_r;
-   assign ctrl_wr = ctrl_accept;
+   dec4_t byp_dec_m;
+   assign byp_dec_m = dec4(ctrl_r[3:0], 1'b1);
+
+   // image 存 {key写值, 纠正后码字}; 单 bit 错在 mbus 侧同样纠正写回
+   assign ctrl_w  = ctrl_accept ? {24'h0, wdata[7:0]}
+                                : {24'h0, ctrl_r[7:4],
+                                   (byp_dec_m.on ? 4'b1111 : 4'b0000)};
+   assign ctrl_wr = ctrl_accept || byp_dec_m.fix;
 
    reg_wrap #(
       .W    (32           ),
@@ -1015,7 +1041,7 @@ module axi2sram_ctrl_regfile #(
 
    reg_wrap #(
       .W    (32   ),
-      .RESET(32'h0)
+      .RESET(32'h0000_0000)          // v4.4: 码字 0000 = ECC 关 (bypass 默认)
    ) u_w_ctrl (
       .clk         (clk                            ),
       .rst_n       (rstn                           ),
@@ -1138,10 +1164,10 @@ module axi2sram_ctrl_regfile #(
             5'd15: begin
                rdata = {16'h0, sn_w_s2};
             end
-            // CFG_CTRL: 读回 [1] BYPASS (image 与 axi 影子同命令同写);
-            // key/INIT_REQ 读 0
+            // CFG_CTRL (v4.5): [3:0] 当前 ECC 使能码字 (SEC 纠正后真值,
+            //   0000=ECC 关/bypass, 1111=ECC 开); key/INIT_REQ 读 0
             5'd12: begin
-               rdata = {30'h0, ctrl_r[1], 1'b0};
+               rdata = {28'h0, (byp_dec_m.on ? 4'b1111 : 4'b0000)};
             end
             5'd31: begin
                rdata = ID_VAL;   // 0xFC (addr[6:2]=31)

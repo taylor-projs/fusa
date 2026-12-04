@@ -19,7 +19,7 @@
 | `aon_ctrl_regfile` | 寄存器文件：APB3 译码 + 捕获 + 奇偶保护（`reg_wrap`）+ ID |
 
 单时钟域（`apb_clk`），无 CDC、无复位同步器。公共单元 `reg_wrap` 引用
-`common_modules/reg_wrap.sv` 单一源（规则 21）。
+`common_modules/rtl/reg_wrap.sv` 单一源（规则 21）。
 
 ## 3. 寄存器地图
 

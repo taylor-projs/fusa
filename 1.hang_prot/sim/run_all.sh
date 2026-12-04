@@ -5,10 +5,10 @@
 #   VCS:     urg -dir cov_merge.vdb -report urgReport
 #   Xcelium: imc -load cov_merge.cvd -gui   (or  xrun -covmerge)
 RTL_A="../rtl/hang_prot_wskid.sv ../rtl/hang_prot_recover.sv \
-../rtl/hang_prot_core.sv ../../common_modules/reg_wrap.sv ../rtl/hang_prot_regfile.sv \
+../rtl/hang_prot_core.sv ../../common_modules/rtl/reg_wrap.sv ../rtl/hang_prot_regfile.sv \
 ../rtl/hang_prot_top.sv ../rtl/hang_prot_mcu2main_top.sv"
 RTL_B="../rtl/hang_prot_wskid.sv ../rtl/hang_prot_bdry_in.sv \
-../rtl/hang_prot_core.sv ../../common_modules/reg_wrap.sv ../rtl/hang_prot_regfile.sv \
+../rtl/hang_prot_core.sv ../../common_modules/rtl/reg_wrap.sv ../rtl/hang_prot_regfile.sv \
 ../rtl/hang_prot_main2mcu_top.sv"
 COV=line+cond+fsm+tgl+assert
 

@@ -19,10 +19,10 @@ BASE="${VCS_OUT:-$SIM/obj_vcs}"
 # 设计文件 (3 个 TB 共用; reg_wrap 被 regfile 例化, 必须在列;
 # sync 单元单源在 6.apb2mbus/rtl, 相对路径引用)
 cat > /tmp/hp_filelist.f <<EOF
-$ROOT/../common_modules/sync_dff.sv
-$ROOT/../common_modules/sync_2dff.sv
-$ROOT/../common_modules/rst_sync.sv
-$ROOT/../common_modules/reg_wrap.sv
+$ROOT/../common_modules/rtl/sync_dff.sv
+$ROOT/../common_modules/rtl/sync_2dff.sv
+$ROOT/../common_modules/rtl/fusa_rst_sync.sv
+$ROOT/../common_modules/rtl/reg_wrap.sv
 $ROOT/rtl/hang_prot_regfile.sv
 $ROOT/rtl/hang_prot_core.sv
 $ROOT/rtl/hang_prot_wskid.sv
@@ -68,7 +68,7 @@ EOF
         DEFINES="+define+DUMP_NONE"
         PLI=()
     fi
-    vcs -full64 -sverilog +v2k \
+    vcs -full64 -sverilog +define+DG_SIM +define+HW_VP +v2k \
         -timescale=1ns/1ps \
         -debug_access+all -kdb -lca \
         $CM "${CM_FSM[@]}" -cm_hier "$OUT/cov.cfg" -cm_dir "$OUT/simv.vdb" \
@@ -157,7 +157,7 @@ case "$1" in
         if [ -f "$OUT/simv.daidir/simv.kdb" ]; then
             exec verdi -kdb "$OUT/simv.daidir/simv.kdb" -ssf "$OUT/$TOP.fsdb" "$@"
         else
-            exec verdi -sverilog -f /tmp/hp_filelist.f "$SIM/$TOP.sv" \
+            exec verdi -sverilog +define+DG_SIM +define+HW_VP -f /tmp/hp_filelist.f "$SIM/$TOP.sv" \
                  -top $TOP -ssf "$OUT/$TOP.fsdb" "$@"
         fi
         ;;

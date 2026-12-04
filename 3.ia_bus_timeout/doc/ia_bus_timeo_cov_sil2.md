@@ -1,7 +1,7 @@
 # ia_bus_timeo_top 覆盖率与功能安全（SIL2）分析
 
 **分析对象**：`ia_bus_timeo_top`（[ia_bus_timeo_top.sv](../rtl/ia_bus_timeo_top.sv)）及其子模块
-`ia_bus_timeo_core`（[ia_bus_timeo_core.sv](../rtl/ia_bus_timeo_core.sv)）、`ia_bus_timeo_regfile`（[ia_bus_timeo_regfile.sv](../rtl/ia_bus_timeo_regfile.sv)）、`reg_wrap`（[reg_wrap.sv](../../common_modules/reg_wrap.sv)）
+`ia_bus_timeo_core`（[ia_bus_timeo_core.sv](../rtl/ia_bus_timeo_core.sv)）、`ia_bus_timeo_regfile`（[ia_bus_timeo_regfile.sv](../rtl/ia_bus_timeo_regfile.sv)）、`reg_wrap`（[reg_wrap.sv](../../common_modules/rtl/reg_wrap.sv)）
 
 **标准依据**：IEC 61508:2010（E/E/PE 功能安全），SIL2 目标；参考 TI Hercules Safety Manual SPNU575 的监控器验证方法（同源设计参考）
 
@@ -70,7 +70,7 @@
 
 | 代码位置 | 分支 | 激励需求 |
 |---|---|---|
-| mbus 译码 | 对齐错 / 越界 / 写只读 / 实例号错 / 正常 | 四类静默忽略各定向 + 正常读写 11 个寄存器 + ID@0xFC（mbus 无错误通道） |
+| mbus 译码 | 对齐错 / 越界 / 写只读 / 实例号错 / 正常 | 四类静默忽略各定向 + 正常读写 11 个寄存器 + ID@0xFC（mbus 无错误通道）；**越界含空洞 0x2C..0xF8 逐偏移读 0 + 别名写守卫（P9，2026-12-03 译码修复后）** |
 | wr_fire / wr_drop | 空闲接受 / 忙丢弃 | 背靠背写（CDC 未回 ack 时第二个写被丢弃，WR_DROPPED 置位 + W1C 清除） |
 | par_bad 命令奇偶 | 坏 par 写阻断 / 坏 par 读门控 / 错实例号+坏 par 仍锁存 | 三类定向，PERR_CMD（组 10，STA_PAR bit 12）置位 + W1C 清除 |
 | req_edge 译码 | wsel 0..10 每个分支 / 无效 key 静默 | 写 0x24、写 0x28、写错 key（SCMCNTRL key=F、CFG_REGST key≠1010） |
@@ -96,7 +96,7 @@
 - `ena_rd`：1111、0000、★ SEU 中间值（0111 纠错过程）
 - `rdata[31:0]` 每位：读全 10 寄存器 + 制造各位为 1 的状态
 - 双轨信号 err_event/_n、fu_fault/_n、reg_par_fault/_n 各自翻转
-- `u_rst_sync` 链 `sync_ff[2:0]` 移位完整（断言异步清 000，释放 000→001→011→111）
+- `fusa_rst_sync` 链 `sync_ff[1:0]` 移位完整（固定 2 级：断言异步清 00，释放 00→01→11）
 
 ### 2.4 MC/DC 关键复杂判定
 
@@ -245,7 +245,7 @@ A_not_late: assert property (@(posedge aclk) disable iff (!rstn_s)
 | P2b 坏 par 读 | OK（rdata 门控为 0） |
 | P2b 错实例号 + 坏 par | OK（PERR_CMD 仍锁存——译码独立于实例号） |
 | P2b 忙时写丢弃 | OK（WR_DROPPED 置位，TH0 保持 0xAAAA，W1C 清除） |
-| P9 CFG_REGST WO/坏 key / ID@0xFC / 0x3C 别名 | OK（读 0、坏 key 无副作用、ID=0x4941_0001、写 RO 丢弃） |
+| P9 CFG_REGST WO/坏 key / ID@0xFC / 0x3C 越界 / 空洞 0x2C..0xF8 逐偏移读 0 / 别名写守卫 | OK（读 0、坏 key 无副作用、写 RO 丢弃；空洞写 0x54→THR0、0x50→SCMCNTRL 均不落地，锁存命令 `{wsel_q, wdata_q}` 不变）。**2026-12-03 译码修复**：`range_ok` 改比 `addr[7:2]`；修前 0x40/0x80/0xC0 起镜像低地址寄存器，P9 旧用例对这三个偏移只读不断言（"decode mirrors low offsets"）。变异检查：旧译码下 P9 报 15 处错（12 处空洞读出寄存器值 + THR0/SCMCNTRL 被改 + 锁存命令变化） |
 | P11 REG_SELFTEST k=0..10 | OK（k=0..8/10 注入+W1C 全清；k=9 无目标 lane no-op、STA_PAR 保持 0x2） |
 | P14 par_lq 2 lane + u_w_cmd dup | OK（heal-to-SET / W1C / dup map 0x5FF→0） |
 | 覆盖监视 bin par_bad / wr_drop | 3 / 1 |
@@ -259,6 +259,8 @@ BRANCH 100.00——当时地址别名死分支的结构排除列为跟进项, �
 
 剩余未命中均为地址别名空间/结构常量类死对象与少量新译码分支，
 属 .el 重生成 + 后续回归补齐项，非 DUT 功能缺口。
+
+**2026-12-03 复测（mbus 偏移译码修复后）**：结构排除后口径 SCORE / LINE / COND / TOGGLE / BRANCH = 100.00 ×5（原始 91.24 / 95.36 / 99.90 / 78.32 / 91.38）；"地址别名空间"死对象已不存在 —— 空洞偏移现在是真实的译码拒绝路径，由 P9 逐偏移扫描覆盖；既有 .el 无失效项（`-excl_strict` 通过，无 checksum 告警）。
 
 **调试中发现并修复的 DUT 缺口**：regfile 的 `cfg_wr` 原为 `req_edge`
 同拍组合脉冲，而 aclk 域配置影子（u_c_ena/c5/c6）在同一拍才加载数据——

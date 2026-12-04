@@ -33,7 +33,7 @@
 //     - 复位同步收编在本叶顶层 (规则 26): mbus_rstn 在 mbus 域裸用;
 //       axi_rstn 经 u_axi_rst 同步到 axi_clk 得 axi_rstn_s (给 CHK 站点
 //       引擎), mbus_rstn 经 u_mod_rst 同步到 axi_clk 得 mod_rstn_s (给
-//       regfile mod 域, 故障保留), 下层不再自行例化 rst_sync.
+//       regfile mod 域, 故障保留), 下层不再自行例化 fusa_rst_sync.
 //       scan_mode 在本顶层对外, 供 DFT 旁路两路复位同步器.
 //   详见 edc_regfile 文件头.
 //
@@ -50,7 +50,7 @@
 //             用 IDX 自行译码; rdata/rpar 仅在选中时有效, 未选中驱动 0
 //             (顶层 OR 网汇聚). rpar = ^rdata 读回程偶校验 (叶端契约).
 //   AXI 侧  : 跟随被监视端口的 axi_clk / axi_rstn (axi_rstn 经本模块
-//             rst_sync 对齐 axi_clk 后下发 axi_rstn_s 供 regfile mod 域与
+//             fusa_rst_sync 对齐 axi_clk 后下发 axi_rstn_s 供 regfile mod 域与
 //             站点引擎复位, 规则 26); qos/region 不在 EDC 站点内, 旁路 IP 不触及.
 //
 //   全局站点号 (req 与 rsp 合并, 与 cfg/sta 的 bit 一一对应, 共 18 个):
@@ -219,7 +219,7 @@ module edc_core #(
    logic [NSITES*64-1:0] inj_pos_q;
 
    // =========================================================================
-   // 复位同步收编在本叶顶层 (规则 26): 下层不再自行例化 rst_sync.
+   // 复位同步收编在本叶顶层 (规则 26): 下层不再自行例化 fusa_rst_sync.
    //   u_axi_rst: axi_rstn 同步到 axi_clk -> axi_rstn_s, 给 CHK 站点引擎
    //   u_mod_rst: mbus_rstn 同步到 axi_clk -> mod_rstn_s, 给 regfile mod 域
    //              (故障保留: AXI 单独复位时 sticky/影子不清)
@@ -227,20 +227,14 @@ module edc_core #(
    logic axi_rstn_s;
    logic mod_rstn_s;
 
-   rst_sync #(
-      .SYNC_LVL_NUM(2   ),
-      .DEF_VAL     (1'b0)
-   ) u_axi_rst (
+   fusa_rst_sync u_axi_rst (
       .clk      (axi_clk   ),
       .rstn     (axi_rstn  ),
       .scan_mode(scan_mode ),
       .rstn_s   (axi_rstn_s)
    );
 
-   rst_sync #(
-      .SYNC_LVL_NUM(2   ),
-      .DEF_VAL     (1'b0)
-   ) u_mod_rst (
+   fusa_rst_sync u_mod_rst (
       .clk      (axi_clk   ),
       .rstn     (mbus_rstn ),
       .scan_mode(scan_mode ),

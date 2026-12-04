@@ -1,12 +1,12 @@
 # 8.reset_checker — POR 复位双轨检查器 (rst_monitor)
 
 输入同向复制的复位双轨 `reset_p/reset_m`（低有效，正常恒相等），检查分
-歧（`p != m`，单轨断/短/卡死 → 非对称部分复位）：rst_sync 复位同步器
+歧（`p != m`，单轨断/短/卡死 → 非对称部分复位）：fusa_rst_sync 复位同步器
 （异步断言/2FF 同步释放）同步两轨后异或，XOR=1 经 2FF 释放 `CNT[4:0]`
 自由计数，计到全 1（32 采样拍）饱和并产生 `rst_por_n_err`（+反相轨，送
 ESM）。复位域（规格）：轨同步器复位 = 轨自身（mbus 复位期间监控器存
 活）；counter 与 counter-expire 后的 err 寄存器复位 = 两轨异或再经
-rst_sync 的 `rstn_pair_s`（一致异步即时清零、分歧 2FF 释放、恢复一致自
+fusa_rst_sync 的 `rstn_pair_s`（一致异步即时清零、分歧 2FF 释放、恢复一致自
 动清除，引脚为活式；SW 粘滞记录在 EV）。配置/状态走 mbus 叶子
 （apb2mbus 协议，键控写 + W1C + 寄存器奇偶 + 命令奇偶 + FI 自检）。
 
@@ -17,11 +17,11 @@ rst_sync 的 `rstn_pair_s`（一致异步即时清零、分歧 2FF 释放、恢�
 
 ```
 rtl/
-  reset_checker_core.sv     check 核心：rst_sync/XOR/饱和计数/err+自愈/事件粘滞
+  reset_checker_core.sv     check 核心：fusa_rst_sync/XOR/饱和计数/err+自愈/事件粘滞
   reset_checker_top.sv      顶层：core 例化 + regfile 实例 + mbus/输出端口
   reset_checker_regfile.sv  mbus 叶子：CTRL/STAT/EV/REGPAR/REGST + 写保护 + 奇偶组
-  (rst_sync.sv / sync_2dff.sv / reg_wrap.sv 移至 fusa 根 common_modules/,
-   经 filelist 引用; regfile 仍例化 reg_wrap/rst_sync)
+  (fusa_rst_sync.sv / sync_2dff.sv / reg_wrap.sv 移至 fusa 根 common_modules/,
+   经 filelist 引用; regfile 仍例化 reg_wrap/fusa_rst_sync)
 
 doc/
   design.md                 设计说明（功能/业内对照/结构/寄存器/验证矩阵/集成约束）

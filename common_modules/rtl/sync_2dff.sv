@@ -3,35 +3,28 @@
   *  All rights reserved.
   */
 // ============================================================================
-// sync_2dff (fusa 单一源 common_modules/, 2026-11-05 收编): 两级/三级同步器 (跨时钟域电平/toggle 同步, 标准例化单元)
+// sync_2dff (fusa 单一源 common_modules/rtl/, 2026-11-05 收编): 两级/三级同步器 (跨时钟域电平/toggle 同步, 标准例化单元)
 //   s1 吸收亚稳态, s2 (q) 提供一整拍解析时间后再扇出使用;
-//   STAGES=3 额外再一级解析 (低频/高可靠场景), 链末端为 q.
+//   STAGES=3 额外再一级解析 (低频/高可靠场景), 链末端为 q. 复位值固定 0.
 //
 //   参数:
 //     WIDTH   位宽 (整总线一次同步)
-//     RST_VAL 复位电平 (互补信号 chk 侧整组取 1, 保持空闲互补)
 //     STAGES  2 (默认, 标准 2FF) | 3
 //
 //   设计约定 (永久方法): 模块内凡需要对异步信号做同步的, 一律例化本
-//   单元 (不内联手写同步触发器链); 复位电平通过 RST_VAL 传入.
+//   单元 (不内联手写同步触发器链)。
+//   本单元不再提供 RST_VAL 复位电平参数 (2026-12-02 退役, 复位值恒 0):
+//   需要非 0 复位值的信号 (如互补轨的 _n 位) 在本单元前后各取反一次
+//   (进同步器前取反、出来再取反, 移位链对取反线性, 逐拍等价)。
 //
-// 三个实现分支 (define 选择):
-//   +define+FPGA          FPGA 分支: 行为 RTL + ASYNC_REG 属性,
-//                         Vivado/Quartus 识别为同步器链 (勿拆分勿优化,
-//                         两级靠近摆放).
-//   +define+ASIC_SYNCELL  ASIC 后端分支: 例化工艺库 hardened sync cell
-//                         (真正工艺 cell), 单元名由后端 flow 注入:
-//                         +define+SYNC_2DFF_TECH_CELL=<cell_name>
-//                         端口映射按工艺库手册调整本分支例化.
-//                         (RST_VAL=1 需选带置位端的 sync cell 变体;
-//                          STAGES=3 在工艺 cell 后再级行为 DFF 占位,
-//                          后端可换级联 cell.)
-//   (都不定义)            ASIC 仿真分支 (默认): 行为模型; GLS 时由网表
-//                         替代. 亚稳态注入等仿真加强可挂在本分支.
+// 两个实现分支 (define 选择, 与 fusa_rst_sync 同约定; sync_dff 的仿真宏是 HW_VP):
+//   +define+DG_SIM   仿真分支: 行为 RTL.
+//   (都不定义)       ASIC 后端分支: 每 bit 例化一个工艺库 2FF 同步宏
+//                    macro_dsync (异步低有效复位 clb); STAGES=3 在宏后
+//                    再例化一级 sync_dff cell (同样用 cell 表征).
 // ============================================================================
 module sync_2dff #(
    parameter integer WIDTH              = 1,
-   parameter logic  [WIDTH-1:0] RST_VAL = {WIDTH{1'b0}},
    parameter integer STAGES             = 2
 )(
    input  logic             clk,
@@ -40,77 +33,51 @@ module sync_2dff #(
    output logic [WIDTH-1:0] q
 );
 
-`ifdef FPGA
-   // ---------------- FPGA 分支: 行为 RTL + ASYNC_REG ----------------
-   (* ASYNC_REG = "TRUE" *) logic [WIDTH-1:0] s1;
-   (* ASYNC_REG = "TRUE" *) logic [WIDTH-1:0] s2;
-   (* ASYNC_REG = "TRUE" *) logic [WIDTH-1:0] s3;
-
+`ifdef DG_SIM
+   // ---------------- 仿真分支 (DG_SIM): 行为 RTL ----------------
+   logic [WIDTH-1:0] s1, s2, s3;
    always @(posedge clk or negedge rstn) begin
       if (!rstn) begin
-         s1 <= RST_VAL;
-         s2 <= RST_VAL;
-         s3 <= RST_VAL;
+         s1 <= '0;
+         s2 <= '0;
+         s3 <= '0;
       end else begin
-         s1 <= d;
+         s1 <=  d;
          s2 <= s1;
          s3 <= s2;
       end
    end
-
    assign q = (STAGES == 3) ? s3 : s2;
-
-`elsif ASIC_SYNCELL
-   // ---------------- ASIC 后端分支: 工艺库 hardened sync cell ----------------
-   // 每 bit 例化一个 1-bit sync cell; 单元名/端口以工艺库手册为准
-   `ifndef SYNC_2DFF_TECH_CELL
-      `error "ASIC_SYNCELL defined but SYNC_2DFF_TECH_CELL (tech cell name) not defined"
-   `endif
-   genvar gi;
-   generate
-      for (gi = 0; gi < WIDTH; gi = gi + 1) begin : g_bit
-         logic qs2;
-         `SYNC_2DFF_TECH_CELL u_tech_cell (
-            .CK(clk  ),
-            .RN(rstn ),
-            .D (d[gi]),
-            .Q (qs2  )
-         );
-         if (STAGES == 3) begin : g_s3
-            logic qs3;
-            always @(posedge clk or negedge rstn) begin
-               if (!rstn) begin
-                  qs3 <= RST_VAL[gi];
-               end else begin
-                  qs3 <= qs2;
-               end
-            end
-            assign q[gi] = qs3;
-         end else begin : g_s2
-            assign q[gi] = qs2;
-         end
-      end
-   endgenerate
 
 `else
-   // ---------------- ASIC 仿真分支 (默认): 行为模型 ----------------
-   logic [WIDTH-1:0] s1;
-   logic [WIDTH-1:0] s2;
-   logic [WIDTH-1:0] s3;
+   // ---------------- ASIC 后端分支: 工艺库 2FF 同步宏 ----------------
+   // 每 bit 例化一个 1-bit sync cell; 单元名/端口以工艺库手册为准
+   genvar gi;
+   logic [WIDTH-1:0] qs2_v;   // macro_dsync 输出 (2FF 链末端)
+   generate for (gi = 0; gi < WIDTH; gi = gi + 1) begin : g_bit
+      macro_dsync u_2dff_sync (
+         .ck (clk      ),
+         .clb(rstn     ),
+         .d  (d[gi]    ),
+         .o  (qs2_v[gi])
+      );
+   end endgenerate
 
-   always @(posedge clk or negedge rstn) begin
-      if (!rstn) begin
-         s1 <= RST_VAL;
-         s2 <= RST_VAL;
-         s3 <= RST_VAL;
-      end else begin
-         s1 <= d;
-         s2 <= s1;
-         s3 <= s2;
+   // STAGES=3: 第三拍同样用 sync_dff cell 表征 (工艺分支 = 同步 DFF cell)
+   generate
+      if (STAGES == 3) begin : g_s3
+         logic [WIDTH-1:0] qs3_v;
+         sync_dff #(.WIDTH(WIDTH)) u_s3_dff (
+            .clk (clk   ),
+            .rstn(rstn  ),
+            .d   (qs2_v ),
+            .q   (qs3_v )
+         );
+         assign q = qs3_v;
+      end else begin : g_s2
+         assign q = qs2_v;
       end
-   end
-
-   assign q = (STAGES == 3) ? s3 : s2;
+   endgenerate
 `endif
 
 endmodule

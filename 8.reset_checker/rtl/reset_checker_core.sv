@@ -10,10 +10,10 @@
 // one rail is broken (stuck/short/open/inversion) and part of the chip
 // sees a different reset than the rest - fail-visible immediately.
 //
-//   reset_p --------------> rst_sync --> p_s --+   rstn_pair (raw XOR)
-//                                              XOR|-----------------------> rst_sync --> rstn_pair_g
-//   reset_m --[XOR FI]----> rst_sync --> m_s --+  (assert=async clr,        (release=2FF)     |
-//                                                  release=2FF)       CNT[4:0] / err <------+--> esm_err(_n)
+//   reset_p --------------> fusa_rst_sync --> p_s --+   rstn_pair (raw XOR)
+//                                                   XOR|-----------------------> fusa_rst_sync --> rstn_pair_g
+//   reset_m --[XOR FI]----> fusa_rst_sync --> m_s --+  (assert=async clr,        (release=2FF)     |
+//                                                       release=2FF)       CNT[4:0] / err <------+--> esm_err(_n)
 //
 //   viol = p_s ^ m_s:  div_a = ~p_s &  m_s   reset asserted on p only
 //                      (p rail low alone; the m copy missed the reset)
@@ -25,7 +25,7 @@
 //   both high = released).
 //
 // RESET DOMAINS (spec):
-//   - both rails are synchronized by the house rst_sync wrapper (reset
+//   - both rails are synchronized by the house fusa_rst_sync wrapper (reset
 //     synchronizer: ASYNC ASSERT / 2FF sync release). The rails ARE
 //     resets: a rail falling asserts p_s/m_s immediately (reset-entry
 //     semantics, zero-latency assert); a rail rising releases after 2FF.
@@ -34,7 +34,7 @@
 //     monitor stays live (fail-visible) while the bus is in reset.
 //   - the persistence counter and the post-expire fault register are NOT
 //     reset by mbus_rstn: their active-low async reset is rstn_pair_g =
-//     rst_sync of the raw pair XOR (rstn_pair = p_s ^ m_s). Re-agreement
+//     fusa_rst_sync of the raw pair XOR (rstn_pair = p_s ^ m_s). Re-agreement
 //     (XOR=0) clears the pair sync output ASYNCHRONOUSLY - an instant
 //     debounce wipe of counter AND err; a divergence (XOR=1) RELEASES it
 //     through the 2FF, so the counter domain's reset deassertion is
@@ -75,7 +75,7 @@ module reset_checker_core (
     input  logic                  reset_m,     // m-rail copy (must equal p)
 
     // DFT: scan shift control. 1 = the whole monitor funnels to a single
-    // control point, the raw p rail: rst_sync cell output muxes select the
+    // control point, the raw p rail: fusa_rst_sync cell output muxes select the
     // raw rails, m_g is forced to p (no divergence, outputs quiet), and the
     // pair XOR itself is redefined to reset_p - so the viol-domain reset is
     // directly controllable from a primary input (no 2FF); the sync FFs
@@ -124,7 +124,7 @@ module reset_checker_core (
     assign m_g = scan_mode ? reset_p : reset_m ^ cfg_fi;
 
     //=========================================================================
-    // rail synchronizers: house rst_sync wrapper (reset synchronizer:
+    // rail synchronizers: house fusa_rst_sync wrapper (reset synchronizer:
     // async assert, 2FF sync release) - the rails ARE resets. p_s is the
     // exported rst_sync (reset-entry view of the p rail); the rail sync
     // FFs reset from the RAIL itself, not from mbus_rstn - the monitor
@@ -133,20 +133,14 @@ module reset_checker_core (
     logic p_s;
     logic m_s;
 
-    rst_sync #(
-        .SYNC_LVL_NUM(2   ),  // 一级亚稳吸收 + 一级解析
-        .DEF_VAL     (1'b0)  // 低有效: 断言 0 / 释放 1
-    ) u_rst_p (
+    fusa_rst_sync u_rst_p (
         .clk      (mbus_clk ),
         .rstn     (p_g      ),
         .scan_mode(scan_mode),
         .rstn_s   (p_s      )
     );
 
-    rst_sync #(
-        .SYNC_LVL_NUM(2   ),
-        .DEF_VAL     (1'b0)
-    ) u_rst_m (
+    fusa_rst_sync u_rst_m (
         .clk      (mbus_clk ),
         .rstn     (m_g      ),
         .scan_mode(scan_mode),
@@ -156,7 +150,7 @@ module reset_checker_core (
     //=========================================================================
     // pair check on the synchronized rails + divergence-domain async reset.
     // Raw pair XOR rstn_pair (agreement=0 / divergence=1) then through its
-    // own rst_sync: re-agreement asserts the output ASYNC (instant debounce
+    // own fusa_rst_sync: re-agreement asserts the output ASYNC (instant debounce
     // wipe of counter+err), divergence releases through 2FF (clock-aligned
     // counter-domain reset deassertion - p_s/m_s assert asynchronously, so
     // this stage is what keeps the release edge recovery-clean).
@@ -176,10 +170,7 @@ module reset_checker_core (
     // rails never diverge in scan (viol=0, monitor quiet)
     assign rstn_pair = scan_mode ? reset_p : (p_s ^ m_s);
 
-    rst_sync #(
-        .SYNC_LVL_NUM(2   ),
-        .DEF_VAL     (1'b0)
-    ) u_rst_pair (
+    fusa_rst_sync u_rst_pair (
         .clk      (mbus_clk   ),
         .rstn     (rstn_pair  ),
         .scan_mode(scan_mode  ),
@@ -189,7 +180,7 @@ module reset_checker_core (
     //=========================================================================
     // 寄存器记录 (GRLIB two-process: r = 现态, rin = 输入, v = 次态)
     //   - viol 域: counter + counter-expire 后的 err 寄存器, 异步复位 =
-    //     rstn_pair 经 rst_sync 释放同步后的 rstn_pair_g (一致即时清零,
+    //     rstn_pair 经 fusa_rst_sync 释放同步后的 rstn_pair_g (一致即时清零,
     //     分歧经 2FF 释放计数)
     //   - mbus 域: 分类事件 + 判定粘滞 (SW 诊断记录, 分歧消失后仍保留,
     //     W1C 清)
@@ -295,7 +286,7 @@ module reset_checker_core (
     //=========================================================================
     // 时序进程: 只做复位装载与 r <= rin
     //   - viol 域 (counter + counter-expire 后寄存器): 异步复位 =
-    //     rstn_pair 经 rst_sync 释放同步后的 rstn_pair_g
+    //     rstn_pair 经 fusa_rst_sync 释放同步后的 rstn_pair_g
     //   - 事件域 (SW 诊断粘滞): 异步复位 = mbus_rstn
     //=========================================================================
     always_ff @(posedge mbus_clk or negedge rstn_pair_g) begin : seq_viol

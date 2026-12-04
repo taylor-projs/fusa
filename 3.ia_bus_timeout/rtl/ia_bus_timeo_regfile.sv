@@ -21,6 +21,10 @@
 //   DROPPED with sticky SCMIAFUSTAT[5] WR_DROPPED - SW contract: poll
 //   SCMIAFUSTAT[4] CFG_BUSY (or space writes by the handshake round trip)
 //   before dependent config writes.
+//   Legal offsets are 0x00..0x28 + 0xFC (ID) only; 0x2C..0xFB are a
+//   reserved hole (read 0 / write ignored / no CDC command). 2026-12-03:
+//   the range check covers addr[7:2] - before that addr[7:6] were unchecked
+//   and 0x40/0x80/0xC0+ mirrored the low registers.
 //
 // REGISTER MAP (32-bit words, word-aligned mbus accesses only):
 //   OFF   NAME          ACC   RESET       DESCRIPTION
@@ -173,7 +177,7 @@
 //              incoherently (observability only - re-read resolves; TI
 //              periodic SW readback is not single-shot, so this is safe).
 //   All synchronizer chains instantiate the standard sync cell wraps
-//   (fusa 单一源 common_modules/sync_2dff.sv / sync_dff.sv - FuSa-wide CDC rule);
+//   (fusa 单一源 common_modules/rtl/sync_2dff.sv / sync_dff.sv - FuSa-wide CDC rule);
 //   the aclk domain reset rstn is the synchronized active-low reset from
 //   ia_bus_timeo_core (rule 26), directly connected to the local sync cells.
 //
@@ -292,8 +296,12 @@ module ia_bus_timeo_regfile #(
     assign align_ok = (addr[1:0] == 2'b00);
     logic id_sel;
     assign id_sel = (addr[7:0] == 8'hFC);   // ID (house standard: 殿后)
+    // 2026-12-03 修复: 范围检查覆盖 addr[7:2] 全部偏移位. 修前只比
+    //   wsel (=addr[5:2]) <= 10, addr[7:6] 不受检 -> 0x40/0x80/0xC0 起的
+    //   偏移镜像到 0x00..0x2C (地址线翻转可把落空洞的访问变成对真实寄存器
+    //   的写). 0x2C..0xFB 现为空洞: 读 0 / 写忽略.
     logic range_ok;
-    assign range_ok = (wsel <= 4'd10) || id_sel;   // 0x00..0x28 + 0xFC
+    assign range_ok = (addr[7:2] <= 6'h0A) || id_sel;   // 0x00..0x28 + 0xFC
     logic ro_reg;
     assign ro_reg = (wsel == 4'd2) || (wsel == 4'd3)   // IASTAT/OTD
                     || id_sel;                         // ID
@@ -720,13 +728,22 @@ module ia_bus_timeo_regfile #(
     );
     // rail 对 (EV/EV_n, FU/FU_n) 复位即取空闲互补值 1010
     //   ({[3]EV_n=1,[2]EV=0,[1]FU_n=1,[0]FU=0} = 无故障): 聚合器/ESM
-    //   侧逐拍查互补, 全 0 复位会在复位窗口被误判违例
-    sync_dff #(.WIDTH(4), .RST_VAL(4'b1010)) u_rail_sync (
-        .clk (mbus_clk                                      ),
-        .rstn(mbus_rstn                                     ),
-        .d   ({err_event_n, err_event, fu_fault_n, fu_fault}),
-        .q   (rail_s1                                       )
+    //   侧逐拍查互补, 全 0 复位会在复位窗口被误判违例。
+    //   同步单元复位值固定为 0 (sync_dff 的 RST_VAL 参数已退役), 故进
+    //   同步器前 / 出同步器后各异或一次 RAIL_IDLE: 复位期间 rail_s1 =
+    //   RAIL_IDLE = 1010, 稳态传输与原先逐拍等价 (一级打拍延迟不变)
+    localparam logic [3:0] RAIL_IDLE = 4'b1010;
+    logic [3:0] rail_d;    // 进同步器的 rail 对 (已异或空闲值)
+    logic [3:0] rail_q;    // 同步器输出 (复位 0)
+
+    assign rail_d = {err_event_n, err_event, fu_fault_n, fu_fault} ^ RAIL_IDLE;
+    sync_dff #(.WIDTH(4))        u_rail_sync    (
+        .clk (mbus_clk  ),
+        .rstn(mbus_rstn ),
+        .d   (rail_d    ),
+        .q   (rail_q    )
     );
+    assign rail_s1 = rail_q ^ RAIL_IDLE;
     sync_dff #(.WIDTH(FU_SRC_W)) u_fusrc_sync  (
         .clk (mbus_clk ),
         .rstn(mbus_rstn),

@@ -10,7 +10,7 @@
 //   捕获事件置粘滞 STA_CAP 供 SW 轮询 (W1C 清)。
 //
 //   每个存储寄存器都是 reg_wrap 实例 = 存储 + 偶校验 + 自测注错 +
-//   自带粘滞 flt (规则 21/23 家族标准, 单一源 common_modules/reg_wrap.sv)。
+//   自带粘滞 flt (规则 21/23 家族标准, 单一源 common_modules/rtl/reg_wrap.sv)。
 //   CFG_REGST (key=1010) 提供 REG_SELFTEST / PAR_SELFTEST 注错 (规则 25),
 //   奇偶故障聚合为 reg_par_fault/_n 双轨送 ESM。
 //

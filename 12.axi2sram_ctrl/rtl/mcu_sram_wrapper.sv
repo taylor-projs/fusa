@@ -57,13 +57,20 @@ package ecc_math;
       end
    endfunction
 
+   // 数据位 i 的汉明位置, 9bit 向量形式 (位置上界 266 < 512)
+   // 综合可移植性写法: 函数结果直接赋给定宽变量 —— 既不对函数调用做位选/尺寸
+   // 转换 (老版本 VCS 报 "Select on function call"), 也不对 int 变量做位选.
+   function automatic logic [8:0] hpos9(input int i);
+      hpos9 = hpos(i);
+   endfunction
+
    // 9bit 汉明校验 (数据 → 汉明位异或)
    function automatic logic [8:0] enc_h(input logic [255:0] d);
       begin
          enc_h = '0;
          for (int i = 0; i < 256; i++) begin
             if (d[i]) begin
-               enc_h = enc_h ^ 9'(hpos(i));   // 尺寸转换: SV 不允许对函数调用结果做位选
+               enc_h = enc_h ^ hpos9(i);
             end
          end
       end
@@ -97,6 +104,10 @@ module ecc_enc (
 
    // 注错掩码: 汉明位置 -> 码字内单比特掩码
    // (码字布局 {h[8:0], p, d[255:0]}: [255:0]=数据, [256]=p, [257+k]=h[k])
+   // 综合可移植性 (2026-12-04, SoC 物理综合报错 "non constant math functions is
+   // not supported for synthesis"): 2 幂位置 -> 汉明位序号原写 `$clog2(pos)`,
+   // 参数是运行期变量, 综合工具只接受常量参数的数学函数. 改为常量边界 for +
+   // 常量下标 (静态展开后每拍都是常量比较/常量位号), 不含任何运行期数学函数.
    function automatic logic [265:0] inj_mask(input logic [8:0] pos);
       begin
          inj_mask = '0;
@@ -104,7 +115,11 @@ module ecc_enc (
             inj_mask[256] = 1'b1;
          end else if ((pos >= 9'd1) && (pos <= 9'd256)
                       && ((pos & (pos - 9'd1)) == 9'b0)) begin
-            inj_mask[257 + $clog2(int'(pos))] = 1'b1;
+            for (int k = 0; k < 9; k++) begin
+               if (pos == (9'd1 << k)) begin
+                  inj_mask[257 + k] = 1'b1;
+               end
+            end
          end else if ((pos >= 9'd3) && (pos <= 9'd265)) begin
             for (int i = 0; i < 256; i++) begin
                if (hpos(i) == pos) begin

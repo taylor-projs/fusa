@@ -18,6 +18,13 @@
 > 4. **在途保护 + 忙丢显性化**: 写锁存奇偶 PERR5 + 命令奇偶 PERR6;
 >    忙时到达的写丢弃 + `STA_CDC` (CFG_BUSY/WR_DROPPED) 可见 (v2 静默丢失)。
 > 5. v2 的 FI 00 中转协议不再必须 (握手原子交付 2bit payload)。
+>
+> **2026-12-03 mbus 偏移译码修复**: 范围检查覆盖 `addr[7:2]`
+> (`range_ok = (addr[7:2] <= 0x08) || id_sel`), 0x24..0xFB 整段为保留空洞
+> (读 0 / 写忽略 / 不发起 CDC 命令)。修前只比 `wsel = addr[5:2]`, `addr[7:6]`
+> 不受检, 0x40/0x80/0xC0 起的偏移**镜像**到 0x00..0x20 —— 地址线翻转可把本应
+> 落空洞的访问变成对真实寄存器的写 (关监测 / 布防注错 / 改 FI 模式)。TB 新增
+> T13b (空洞守卫); 回归 TB PASS 218 checks, 结构排除后五指标 100.00。
 
 ---
 
@@ -43,7 +50,7 @@ regfile 是唯一双域模块, 每个寄存器都是所在域的 reg_wrap, 命�
 
 *图 1: 顶层结构 — mbus (APB) 接入, regfile 唯一双域模块 (规则 23)*
 
-- `dup_ctrl_top` — 薄壳: 例化 `u_mod_rst` (`rst_sync`) 与
+- `dup_ctrl_top` — 薄壳: 例化 `u_mod_rst` (`fusa_rst_sync`) 与
   `u_dup_ctrl_regfile`; `scan_mode` 接 `u_mod_rst` 的 DFT 旁路
   (规则 19; v2 内部 tie 0 属违规)。
 - `dup_ctrl_regfile` — 唯一双域模块: mbus 域 (r_mb + image wraps + sta 像) /
@@ -53,7 +60,7 @@ regfile 是唯一双域模块, 每个寄存器都是所在域的 reg_wrap, 命�
   不做同步; `u_mod_rst` 在 top 内将其同步释放到 `mod_clk` 生成
   `mod_rstn_s` (`scan_mode` DFT 旁路), 下发 `dup_ctrl_regfile.mod_rstn`。
   整个 mod 域 (配置影子 + err 粘滞) 共用此复位; 不再提供独立 `mod_rstn`
-  裸复位端口, regfile 内也不例化 `rst_sync` (规则 26), 避免影子/sticky
+  裸复位端口, regfile 内也不例化 `fusa_rst_sync` (规则 26), 避免影子/sticky
   被独立清零而丢失故障记录。
 
 ## 3. 寄存器地图 (mbus, 32bit)
@@ -61,6 +68,12 @@ regfile 是唯一双域模块, 每个寄存器都是所在域的 reg_wrap, 命�
 addr[15:8] = IDX(实例号), addr[7:0] = 偏移; `par` = `^{addr,wr,wdata}` 命令在途偶校验。
 **一次合法写两域同施**: mbus image 当拍落地, mod 影子经握手 (~2×STAGES+2 拍两域);
 忙时到达的合法写被丢弃 (WR_DROPPED 置位, 两域都不动)。
+
+**偏移译码 (2026-12-03 修复)**: 合法偏移只有 0x00..0x20 与 0xFC (ID);
+**0x24..0xFB 整段为保留空洞 —— 读 0 / 写忽略 / 不发起 CDC 命令**。
+`range_ok = (addr[7:2] <= 0x08) || id_sel` 覆盖全部偏移位; 修前只比
+`wsel = addr[5:2]` (4 位), `addr[7:6]` 不参与译码, 0x40/0x80/0xC0 起的偏移
+镜像到低地址寄存器 (T13 的"未映射 0x24"只盖了低半区)。
 
 | 偏移 | 名称 | 属性 | 复位 | 说明 |
 |---|---|---|---|---|
@@ -91,7 +104,7 @@ PERR 组号 ↔ STA_PAR bit = 2+组号 (image+shadow 同组):
 | err_i | mod 域 → u_err_st | **同域直入**(生成物已打拍), 捕获与 err 同拍 —— 每个功能拍失配必被粘滞(单拍即捕获, v1 "≥2 拍可观测宽度"约束作废) |
 | err_st / err_raw | mod → mbus | 电平, sync_dff 首级(s1) + reg_wrap 第二级(s2 = 寄存器面本身, ia 方法); STA_ERR/esm_err 与 STA_RAW 各一条 |
 | 影子 flt ×4 | mod → mbus | 电平, `u_flt_sync`(sync_2dff WIDTH=4)打包回同步 → PERR 组 0/1/2/3 的 mod 侧 |
-| mod 复位 | mbus → mod | 外部唯一 `rstn` 在 top 的 `u_mod_rst` 经 `rst_sync` 生成 `mod_rstn_s` (异步断言/2FF 释放对齐 mod_clk, `scan_mode` DFT 旁路), 作为 regfile 整个 mod 域唯一复位; 无独立 `mod_rstn` 裸端口, regfile 内无 `rst_sync` (规则 26) |
+| mod 复位 | mbus → mod | 外部唯一 `rstn` 在 top 的 `u_mod_rst` 经 `fusa_rst_sync` 生成 `mod_rstn_s` (异步断言/2FF 释放对齐 mod_clk, `scan_mode` DFT 旁路), 作为 regfile 整个 mod 域唯一复位; 无独立 `mod_rstn` 裸端口, regfile 内无 `fusa_rst_sync` (规则 26) |
 
 **SW 契约**: (a) 依赖性配置/W1C 写前 poll `STA_CDC[0]` CFG_BUSY 到 0
 (TB 的 mbus_wr 已内建), 或按跨域往返间隔 (~2×STAGES+2 拍两域)隔开写;
@@ -142,7 +155,7 @@ esm_err / esm_fault / reg_par_fault 三对双轨为 mbus 域输出 (2026-11-13 �
 | mod_clk | 该 wrapper 的比较时钟(DCLS 主时钟) | 单 wrapper 单比较时钟; 捕获/命令生效均需该时钟在跑(停摆 = 写被丢, busy 可见) |
 | err_i | `err_fusadcls_<mod>`(1 路) | **单 dup wrapper 专用**; 多 wrapper = 多个 dup_ctrl 实例各接 1 路 |
 | rstn | DCLS 复位(异步低) | 本模块唯一外部裸复位: mbus 域裸用, top 内同步释放到 mod_clk; 不再有独立 `mod_rstn` 端口。系统级仍须与 DCLS 复位同时断言以对齐握手 |
-| scan_mode | DFT | 透传 rst_sync 旁路(v3 新增端口, 规则 19) |
+| scan_mode | DFT | 透传 fusa_rst_sync 旁路(v3 新增端口, 规则 19) |
 | fi_o[1:0] | `dcls_fault_injection[1:0]` | **直连**(v3: 影子在 mod 域, 本模块不再同步, 对端也不必); 01↔10 直切允许 |
 | — | `icg_mode` / scan 类 | 不入寄存器, 集成者接 DFT 信号或 tie 0 |
 | — | `<mclk>_dcls_gate` 等 | 生成物内部时钟门控, 本模块不触碰 |
@@ -171,11 +184,14 @@ esm_err / esm_fault / reg_par_fault 三对双轨为 mbus 域输出 (2026-11-13 �
 | T11 | PAR_SELFTEST | 锁存("有 fault 无源")→bit0 W1C |
 | T12 | 命令在途坏 par | PERR6: 拒写+读 0+W1C (在途事件走 esm_fault 轨, STA_FAULT[0] CMD_PAR 镜像可查; 与 T16(d) PERR5 / T17 WR_DROPPED 同为监视器自身故障源) |
 | T13 | 静默类 | 未映射/错实例/写 ID/写 RAW/写 STA_CDC bit0(RO)/写 STA=0 |
+| T13b | **高半区空洞守卫** (2026-12-03) | 0x24..0xF8 逐偏移读 0 (54 项) + ID@0xFC 仍可译码; 向会别名到 RW 配置的空洞地址写"若别名就生效"的合法值 (0x40→CFG_EN 关 / 0x44→CFG_INJ_EN 布防 / 0x48→CFG_FI) → 寄存器面与影子不动、`fi_o` 不变、锁存命令 `{wsel_q, wdata_q}` 不变、无 WR_DROPPED (62 checks)。变异检查: 旧译码下 17 处错 (9 处空洞读出寄存器值 + EN/INJ_EN/CFG_FI 被改 + 发起了 CDC 命令) |
 | T14 | 复位清除 + scan 旁路 | err 在线+已粘滞时复位全默认; **scan_mode 断言/释放即时透传(P0)**; 释放后握手对齐 |
 | T15 | **单功能拍捕获** (头条) | err 单个 mod_clk 拍 → STA_ERR 必粘滞; **PERR3 W1C 不清 STA_ERR**(v3 语义分离), STA bit0 才清 |
 | T16 | 存储扰动 (force SEU) | (a) u_err_st par 位翻→PERR3 值不动 (b) data 位扰 0→1→保守粘滞+PERR3 (c) u_c_fi 影子扰→PERR2 持续到重写 (d) wpar_q 扰(PERR5 飞行窗口; STA_FAULT[1] WLT_PAR 镜像 + esm_fault 轨) |
 | T17 | **CDC 忙丢** (v3 新增) | 往返内第二写被丢弃: image 不落地 + WR_DROPPED 粘滞(→ esm_fault 轨); poll busy→0 后 W1C 清; 恢复写被接受 |
 | T18 | **FLT_SELFTEST** (2026-11-13) | keyed 源级注入: 无 key 忽略 / STA_FAULT[31] + esm_fault 轨(STA_PAR 不含测试位) / W1C bit31 清 |
+| T19 | 总线全宽/地址/译码组合 | 4bit image/shadow SEC 激励 (TB 内其后追加, 本文至此补记) |
+| T20 | reg_wrap 副本失配 | 写同时自测及 Q/Q_n 锁存副本 FI |
 
 运行: VM rocky-eda `~/work`, `bash sim/run_vcs.sh`(自检 grep TB PASS/FAIL,
 SVA/$display 不进退出码)。当前状态: **T1–T18 全绿, 125 checks**
@@ -184,3 +200,8 @@ TOGGLE 排除建成 (`sim/gen_dc_excl.py` + `tgl_struct_excl.el`, 7 家族全部
 按 cmm/ia/hang_prot 判例), **TOGGLE 100.00 / 残洞 0** (LINE 93.70 /
 BRANCH 90.65 为剩余提升项); dec4 `fix` 输出按"使用点解码不消费"设计注释
 归档为死输出排除。
+
+**2026-12-03 复测 (mbus 偏移译码修复后, 工作区真实公共单元)**: `bash sim/run_vcs.sh`
+自检 **218 checks** 全绿 (修复前 156 + T13b 62); 结构排除后
+SCORE / LINE / COND / TOGGLE / BRANCH = 100.00 ×5 (原始 87.31 / 97.78 / 100.00 /
+55.63 / 95.83), 修复前后逐项相同。

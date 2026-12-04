@@ -18,6 +18,10 @@
 //   DROPPED with sticky SCMIAFUSTAT[5] WR_DROPPED - SW contract: poll
 //   SCMIAFUSTAT[4] CFG_BUSY (or space writes by the handshake round trip)
 //   before dependent config writes.
+//   Legal offsets are 0x00..0x30 + 0xFC (ID) only; 0x34..0xFB are a
+//   reserved hole (read 0 / write ignored / no CDC command). 2026-12-03:
+//   the range check covers addr[7:2] - before that addr[7:6] were unchecked
+//   and 0x40/0x80/0xC0+ mirrored the low registers.
 //
 // REGISTER MAP (32-bit words, word-aligned mbus accesses only):
 //   OFF   NAME          ACC   RESET       DESCRIPTION
@@ -203,7 +207,7 @@
 //              incoherently (observability only - re-read resolves; TI
 //              periodic SW readback is not single-shot, so this is safe).
 //   All synchronizer chains instantiate the standard sync cell wraps
-//   (fusa 单一源 common_modules/sync_2dff.sv / sync_dff.sv - FuSa-wide CDC rule);
+//   (fusa 单一源 common_modules/rtl/sync_2dff.sv / sync_dff.sv - FuSa-wide CDC rule);
 //   the aclk domain reset rstn is active-low, same polarity as the cell
 //   rstn port (直连, 无需本地反相).
 //
@@ -369,7 +373,7 @@ module hang_prot_regfile #(
 
     //--------------------------------------------------------------------------
     // mbus leaf decode (zero-wait, no wait/error channel; word-aligned,
-    // 11 registers 0x00..0x28 + ID at 0xFC)
+    // 13 registers 0x00..0x30 + ID at 0xFC; 0x34..0xFB = reserved hole)
     //--------------------------------------------------------------------------
     logic [3:0] wsel;
     logic       inst_ok;
@@ -382,7 +386,11 @@ module hang_prot_regfile #(
     assign inst_ok  = (addr[15:8] == IDX[7:0]);
     assign align_ok = (addr[1:0] == 2'b00);
     assign id_sel   = (addr[7:0] == 8'hFC);   // ID (house standard: 殿后)
-    assign range_ok = (wsel <= 4'd12) || id_sel;   // 0x00..0x30 + 0xFC
+    // 2026-12-03 修复: 范围检查覆盖 addr[7:2] 全部偏移位. 修前只比
+    //   wsel (=addr[5:2]) <= 12, addr[7:6] 不受检 -> 0x40/0x80/0xC0 起的
+    //   偏移镜像到 0x00..0x30 (地址线翻转可把落空洞的访问变成对真实寄存器
+    //   的写). 0x34..0xFB 现为空洞: 读 0 / 写忽略.
+    assign range_ok = (addr[7:2] <= 6'h0C) || id_sel;   // 0x00..0x30 + 0xFC
     assign ro_reg   = (wsel == 4'd2) || (wsel == 4'd3)   // IASTAT/OTD
                       || id_sel;                         // ID
     assign addr_ok  =  inst_ok && align_ok && range_ok;

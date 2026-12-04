@@ -1028,7 +1028,7 @@ module tb_edc_top;
       rdata_cor_mask0 = 0; ruser_cor_mask0 = 0;
 
       repeat (5) @(negedge apb_clk);
-      // P0: scan_mode 翻转 (复位保持期内, 规则 19: 旁路 rst_sync 不影响功能, 覆盖其 toggle)
+      // P0: scan_mode 翻转 (复位保持期内, 规则 19: 旁路 fusa_rst_sync 不影响功能, 覆盖其 toggle)
       scan_mode = 1; repeat (3) @(negedge apb_clk); scan_mode = 0; repeat (2) @(negedge apb_clk);
       apb_rstn = 1; mbus_rstn = 1; m_rstn = 1; s_rstn = 1;
       repeat (10) @(negedge apb_clk);

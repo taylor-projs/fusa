@@ -25,7 +25,7 @@
 //     (poll STA_CDC[0] CFG_BUSY 到 0 + sram 域裕量);
 //     sram 域事件 -> mbus 读出面 ~2 mbus 拍 —— 读状态前 sta_wait().
 //
-//   T0  复位极性 + rst_sync scan_mode 旁路 (sram_rstn 契约)
+//   T0  复位极性 + fusa_rst_sync scan_mode 旁路 (sram_rstn 契约)
 //   T1  复位默认值 (CFG_EN=F / INJ=0 / 计数 0 / stickies 0 / STA_CDC 0
 //       / ID=5AFE_A002) + 双轨 idle
 //   T2  CFG_EN 4bit 编码: 非法码拒写 / 开关切换
@@ -52,6 +52,10 @@
 //   T13 mbus 命令在途奇偶破坏: 拒写 + 读回 0 + PERR5 + W1C (在途事件
 //       走 esm_fault 轨, STA_FAULT[1] CMD_PAR 镜像可查)
 //   T14 错 REGST key / 未映射地址 / 错实例访问 静默
+//   T14b 高半区空洞守卫 (2026-12-03 修复): 0x24..0xF8 逐偏移读 0 + 向会
+//       别名到 RW 配置的空洞地址写"若别名就生效"的合法值 -> 寄存器面与
+//       影子不动、不发起 CDC 命令 (修前 addr[7:6] 不受检, 0x40/0x80/0xC0
+//       起镜像低地址寄存器)
 //   T15 4bit SEC force 注入: image 1bit 错纠正写回 (firing proof 读回
 //       1101) + 影子隔离; 影子 2bit 平局 -> 功能默认关 (不注入) +
 //       release 不回存 + SW 重写恢复 [force 带 firing-proof, 跨 posedge
@@ -115,6 +119,11 @@ module tb_audio_sram;
    logic        rpar;
    logic [31:0] rd;                              // 读回暂存 (先声明供 task 用)
    logic [31:0] rd2;
+   logic [31:0] hole_b;                          // T14b 空洞别名守卫: 寄存器基线
+   logic [35:0] hole_cmd_b;                      // T14b: 锁存命令 {wsel_q, wdata_q}
+                                                 //   基线 (空洞写不得发起 CDC 命令;
+                                                 //   req_t 是 toggle, 对偶数笔命令
+                                                 //   是盲的, 故比锁存值)
 
    // rpar leaf contract: rpar 必须逐拍跟踪 ^rdata
    integer rpar_bad = 0;
@@ -424,7 +433,7 @@ module tb_audio_sram;
       repeat (5) @(negedge clk);
 
       //=====================================================================
-      $display("T0: reset polarity + rst_sync scan bypass");
+      $display("T0: reset polarity + fusa_rst_sync scan bypass");
       //=====================================================================
       chk1("sram_rstn asserted", dut.sram_rstn_s, 1'b0);
       scan_mode = 1'b1;
@@ -912,6 +921,48 @@ module tb_audio_sram;
       chk32("wrong IDX reads 0", rd, 32'h0);
       mbus_rd(RA_ID, rd);
       chk32("own ID unaffected", rd, 32'h5AFE_A002);
+
+      //=====================================================================
+      // T14b 高半区空洞守卫 (2026-12-03 修复): 修前 range_ok 只比 wsel
+      // (=addr[5:2]) <= 8, addr[7:6] 不受检 -> 0x40/0x80/0xC0 起的偏移镜像到
+      // 0x00..0x20; 上面 T14 的 0x24 只盖了低半区.
+      // (a) 0x24..0xF8 逐偏移读 0 (此时 CFG_EN=F, 旧译码下 0x40 等镜像
+      //     读出必非 0, 非空检查);
+      // (b) 向会别名到 RW 配置的空洞地址写 "若别名就生效" 的合法值 ->
+      //     寄存器面与影子不动, 不发起 CDC 命令 (req_t 不翻).
+      //=====================================================================
+      $display("T14b: upper-half hole guard (addr[7:6] alias)");
+      for (int k = 9; k <= 62; k++) begin                  // 0x24..0xF8
+         mbus_rd(16'h0000 + 16'd4 * k[15:0], rd);
+         chk32($sformatf("T14b hole read %02h", 4 * k), rd, 32'h0);
+      end
+      mbus_rd(RA_ID, rd);
+      chk32("T14b ID still decodes", rd, 32'h5AFE_A002);
+      hole_cmd_b = {dut.u_audio_sram_regfile.r_mb.wsel_q,
+                    dut.u_audio_sram_regfile.r_mb.wdata_q};
+      mbus_rd(RA_EN, hole_b);                              // CFG_EN 基线
+      mbus_wr(16'h0040, 32'h0000_0000);                    // 若别名: 关监控
+      cmd_wait();
+      mbus_rd(RA_EN, rd);
+      chk32("T14b EN untouched by write @40", rd, hole_b);
+      chk1("T14b mon_en untouched", dut.mon_en, 1'b1);
+      mbus_rd(RA_INJ, hole_b);                             // CFG_INJ 基线
+      mbus_wr(16'h0044, 32'h0000_01AF);                    // 若别名: pos=1 + key A
+                                                           //   + 码 F 布防注错
+      cmd_wait();
+      mbus_rd(RA_INJ, rd);
+      chk32("T14b INJ untouched by write @44", rd, hole_b);
+      chk1("T14b inj_on stays 0", dut.inj_on, 1'b0);
+      mbus_rd(RA_CNT, hole_b);                             // CNT_ERR 基线
+      mbus_wr(16'h005C, 32'h0000_5555);                    // 若别名: 计数器 := 0x5555
+      cmd_wait();
+      mbus_rd(RA_CNT, rd);
+      chk32("T14b CNT untouched by write @5C", rd, hole_b);
+      chk1("T14b no CDC command launched",
+           ({dut.u_audio_sram_regfile.r_mb.wsel_q,
+             dut.u_audio_sram_regfile.r_mb.wdata_q} == hole_cmd_b), 1'b1);
+      mbus_rd(RA_CDC, rd);
+      chk32("T14b no WR_DROPPED", rd & 32'h0000_0002, 32'h0000_0000);
 
       //=====================================================================
       $display("T15: 4bit SEC force injection (image + shadow)");

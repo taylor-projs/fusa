@@ -34,7 +34,7 @@
 //     S10 agg 联动: 源在线 W1C 清不掉, 撤源->core W1C->agg W1C
 //     S11 随机压力: 40 混合事务 (随机回压/间隔), 全程干净
 //     S12 复位语义: AXI 域单独复位 err status / cfg 影子保留 (W1C 才
-//         干净); mbus 复位经 rst_sync 清 regfile 两域全部状态
+//         干净); mbus 复位经 fusa_rst_sync 清 regfile 两域全部状态
 //     S14 覆盖率补全: a) 双核 cfg 全位翻转 (EN/FORCE/POS/IRQEN)
 //         b) u_sl req 站 0..12 force 扫描 (err+fault 双报) c) u_ms rsp
 //         站 13..17 force 扫描 d) irq 断言/回落 e) REGST regsel 0..12
@@ -583,7 +583,7 @@ module tb_edc_side;
       sm_bvalid = 0; sm_rvalid = 0;
 
       repeat (5) @(negedge axi_clk);
-      // P0: scan_mode 翻转 (复位保持期内, 规则 19: 旁路 rst_sync 不影响功能, 覆盖其 toggle)
+      // P0: scan_mode 翻转 (复位保持期内, 规则 19: 旁路 fusa_rst_sync 不影响功能, 覆盖其 toggle)
       scan_mode = 1; repeat (3) @(negedge axi_clk); scan_mode = 0; repeat (2) @(negedge axi_clk);
       mbus_rstn = 1; axi_rstn = 1;
       repeat (10) @(negedge mbus_clk);
@@ -951,7 +951,7 @@ module tb_edc_side;
       rd_check(16'h0204, 32'h0, "S11: agg FAULT 0");
 
       // -------- S12: 复位语义 (axi 复位保留 / mbus 复位全清) --------
-      // regfile mod 域寄存器一律复位于 rst_sync(mbus_rstn->mod_clk):
+      // regfile mod 域寄存器一律复位于 fusa_rst_sync(mbus_rstn->mod_clk):
       // AXI 域单独复位只复位站点引擎, sticky/影子必须保留
       $display("S12: reset semantics");
       mb_wr16(16'h000C, 32'h0000_0020);       // u_ms INJ_FORCE bit5

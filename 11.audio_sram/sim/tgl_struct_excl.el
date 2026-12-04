@@ -125,7 +125,7 @@ Toggle rin.data_q [6] "logic rin.data_q[31:0]"
 Toggle wdata [31:18] "logic wdata[31:0]"
 
 CHECKSUM: "3282229299 885314655"
-MODULE: sync_dff ( parameter WIDTH=32,RST_VAL=0 ) 
+MODULE: sync_dff ( parameter WIDTH=32 ) 
 Toggle d [31:18] "logic d[31:0]"
 Toggle d [7:0] "logic d[31:0]"
 Toggle q [31:18] "logic q[31:0]"

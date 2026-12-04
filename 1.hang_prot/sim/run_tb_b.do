@@ -7,11 +7,11 @@ quit -sim
 vlib work_b
 vmap work work_b
 
-vlog -sv -cover bsftc \
+vlog -sv +define+DG_SIM +define+HW_VP -cover bsftc \
     ../rtl/hang_prot_wskid.sv \
     ../rtl/hang_prot_bdry_in.sv \
     ../rtl/hang_prot_core.sv \
-    ../../common_modules/reg_wrap.sv \
+    ../../common_modules/rtl/reg_wrap.sv \
     ../rtl/hang_prot_regfile.sv \
     ../rtl/hang_prot_main2mcu_top.sv \
     ../tb_hang_prot_b_wrap.sv

@@ -1,6 +1,6 @@
 # 12.axi2sram_ctrl — AXI 协议完备性验证计划 (test_plan)
 
-> 版本: 2026-11-26 · 范围: AXI4 从口常规功能 (协议 / 次序 / 边界 / 并发 / 复位) 的完备性验证。
+> 版本: 2026-11-26 (2026-12-03 同步 RTL v4.5/v4.6) · 范围: AXI4 从口常规功能 (协议 / 次序 / 边界 / 并发 / 复位) 的完备性验证。
 > FuSa 机制 (ECC / 注错 / 寄存器加固 / 数据面防护) 的用例见 `design_spec.md` §10 与
 > `sim/tb_axi2sram_ctrl.sv` (T0..T25), 本文只引用不重复。
 >
@@ -10,6 +10,20 @@
 > 证明用例有效); 修复后 5 个参数配置全绿, 原 TB 4037 项回归全绿, 排除后 TOGGLE/FSM 保持 100。
 > 性能 (延迟 / 吞吐 / 利用率 / 背压 / 系统混合) 由 `sim/tb_axi2sram_perf.sv` 周期精确测量并设基线守卫,
 > 见 [perf_report.md](perf_report.md)。
+>
+> **2026-12-03 同步 (RTL v4.5 / v4.6)**: v4.5 起上电与复位后**不再自动扫片**
+> (默认 bypass, 硬件永不自动扫片, 扫片只由 SW 的 INIT_REQ 触发) —— proto / perf
+> TB 的 `wait_init` 改为断言复位后 busy=0 / done=0 (立即可访问), 模式切换助手
+> `set_bypass` 两个方向都带 INIT_REQ 扫片 (切换本身不清阵列; 纯切换不扫的路径
+> 由主 TB T16 覆盖), P11 复位用例的期望随之改为"复位后无自动重扫、awready /
+> arready 立即可开"。v4.6 的两项评审修复 (CFG_INJ image 保 pos[8] / mbus
+> `range_ok` 覆盖 `addr[7:2]`) 不涉及 proto 用例。回归 (工作区真实公共单元):
+> proto 5 配置 117751 / 95058 / 79502 / 103900 / 219913 checks、perf 45036、
+> 主 TB 4324 (2026-12-04, 含新增的 T25b2), 全 PASS。覆盖率现状见 §5。
+>
+> **2026-12-04 综合可移植性修复**: `mcu_sram_wrapper` 注错掩码的"2 的幂位置 →
+> 汉明位序号"由 `$clog2(pos)` (运行期变量, SoC 物理综合报错) 改为常量循环; 接口与
+> 寄存器不变, proto / perf 用例与结果不受影响。
 
 ## 1. 为什么需要这份计划 (原验证的结构性缺口)
 
@@ -43,9 +57,9 @@ WRAP 容器 `(len+1)·2^size`; FIXED 每拍同址; 有效 lane = `[addr%32, alig
 | **P8** | id / user 全值与保序 | id 0..15 × user 0..15 回传 / 5 笔读在途 (rready 压住) / 5 笔写在途 (bready 压住) | rid/ruser/bid/buser 回传 + 响应保序 |
 | **P9** | 地址别名与边界 | DEPTH=256 全 256 行唯一标签写后全读; DEPTH=32768: walking-1 / walking-0 行号 + 首末行 + 200 随机行; 末行 INCR / 顶端 WRAP / 末行末字 / 首行首字节 | 无别名, 无截断, 高位地址线全部有效 |
 | **P10** | FIXED 突发 | 整行 / 字 / 半字 FIXED 写读 | 每拍同址, 末拍胜出, 邻行不被碰 |
-| **P11** | 复位中途 | axi 域单独复位 (AW/W 半途 + 读在途) / 全局复位 (W 半途) / 复位后无幽灵 R/B / 初始化引擎重扫 / mbus 侧配置保留 | awready/arready 复位后低 (初始化期) / 内容清零 / CFG_EN 保留 |
+| **P11** | 复位中途 | axi 域单独复位 (AW/W 半途 + 读在途) / 全局复位 (W 半途) / 复位后无幽灵 R/B / **复位后无自动重扫** (v4.5: `wait_init` 断言 busy=0 / done=0; TB 随后按 SW 规程 `set_bypass(0)` 触发扫片回 FuSa 基线) / mbus 侧配置保留 | awready/arready 复位后立即可开 (v4.5 前为"复位后拉低等硬件首扫") / SW 扫片后内容清零 / CFG_EN 保留 |
 | **P12** | 随机并发压力 (FuSa) | 读写分区 (写窗口 vs 读窗口) 并发; 7 个相位: 最大速率 / 轻背压 / 重背压 (rready/bready 25%) / B 反压 / R 反压 / 只写 / 只读; 另加高地址窗口 (DEPTH>256); INCR+WRAP+FIXED 随机, 非对齐起始, 任意 strobe, 随机 id/user, 随机 AW/W/AR 间隔; 期间 mbus 轮询 ID / STA_PAR | 读: 规范模型逐拍; 写: 窗口读回对 refmem; 监视器全程零违例 |
-| **P13** | BYPASS 模式协议回归 | 切 bypass (重扫) → 随机压力 + 窄传输矩阵 → 切回 FuSa | 同 P12 / P1 |
+| **P13** | BYPASS 模式协议回归 | 切 bypass → 随机压力 + 窄传输矩阵 → 切回 FuSa (TB 的 `set_bypass` 两个方向都带 INIT_REQ 扫片, 保证进入相位时阵列干净; 纯切换不扫由主 TB T16 覆盖) | 同 P12 / P1 |
 | **P15** | **非对齐 WRAP 起始 (容错)** | 64B 容器 (len=1 size=5) 起始偏移 1/8/15/22/29 (NIC upsizer 保持 master 原地址的形态) + 全 len(1/3/7/15) x size(1..5) 的非对齐起点, 读写各一轮 | 起始按 size 下对齐, 首拍取整块不丢 lane; 容错机制的变异检查: 去掉容错 P15 报 313 错, 加上 0 错 |
 | **P14** | 注错下的并发压力 | 单比特注入 (pos 12) 开启时跑纯写压力 → 关注入 → 全窗口读回 | 数据全部被纠正; STA_ERR == CERR 唯一; STA_FAULT 干净; CNT_CERR 计数; STA_PAR 静息 |
 | **M0** | 常开协议监视器 (axi_mon) | 全程挂 DUT 口 | R/B valid 保持 + 负载稳定 / ready-valid-负载无 X / R: id·user·rlast 位置·rresp (独占=EXOKAY) / B: id·user·bresp (EXOKAY 仅限独占) / B 不早于对应 WLAST / 无幽灵 R/B; 并统计 R 握手 / 反压拍数以证明背压真实施加 |
@@ -111,6 +125,14 @@ WRAP 容器 `(len+1)·2^size`; FIXED 每拍同址; 有效 lane = `[addr%32, alig
 剩余代码覆盖洞集中在 FuSa 故障路径 (毒化完成 / 数据面防护冻结等, 靠 force 注错, 见 T23/T25) 与
 参数防御分支, 非协议功能。
 
+**2026-12-04 现状 (RTL v4.6, 含综合可移植性修复; 工作区真实公共单元)**: 主 TB 原始 SCORE 83.62 /
+LINE 96.83 / COND 93.84 / TOGGLE 92.14 / FSM 43.33 / BRANCH 91.96 (模块定义域 84.67 / 97.65 /
+92.84 / 94.93 / 43.33 / 94.58)。上表"排除后"的数字是 11-26 的口径 —— **双 el 排除文件在 v4.2~v4.6 的 RTL 改动后
+已失效** (`fsm_struct_excl.el` 校验和不匹配; `tgl_struct_excl.el` 有 9 条对象已被覆盖的旧项 +
+一个已不存在的 `reg_wrap W=4,RESET=15` 变体), 挂旧 el 时 TOGGLE 99.99、FSM 仍是原始的 43.33。
+重生成前要先处理三类未归类洞 (其中 **ECC 使能码字缺少单比特纠正注错用例** 是验证缺口), 明细见
+`design_spec.md` 的"覆盖率现状"注记与 §6 第 7 项。
+
 ## 6. 仍可继续的方向 (backlog)
 
 1. **回归常态化**: `run_proto_regress.sh` 纳入每次 RTL 改动的必跑集 (5 配置并行约数分钟), 并按提交轮换 SEED。
@@ -121,3 +143,9 @@ WRAP 容器 `(len+1)·2^size`; FIXED 每拍同址; 有效 lane = `[addr%32, alig
    可把 BUG-1 这类缺陷从"测"升级到"证"。
 5. **FuSa 面与协议面交叉**: 注错 + 非对齐 / WRAP / 独占同时发生 (现 P14 为纯单比特 + 随机写)。
 6. **长时 soak**: 夜间 N 万笔随机 (多 SEED), 观察监视器与 refmem 零差异。
+7. **覆盖率排除文件重生成 (v4.2~v4.6 之后, 待做)**: (a) `sim/gen_axi_excl.py` 里 CFG_INJ 家族的
+   恒 0 保留位范围由 `[31:19]` 改 `[31:20]` (v4.6 ⑥ 之后 image 存 `[19:0]`); (b) 为主 TB 补 **ECC 使能
+   码字 `CFG_CTRL[3:0]` 的单比特纠正注错** (image `u_w_ctrl` 与影子 `u_c_byp` 各一次, 对照 T25d 的
+   EN / INJ 码字做法: force 翻 1bit → 纠正写回 + PERR8 + 读回不变), 盖住 `byp_dec_m.fix` /
+   `byp_dec_s.fix`; (c) 查清 STA_LAT 快照 bit18 (行号 ≥0x80 的事件) 的旧激励为何消失; 三项完成后
+   重跑 `gen_axi_excl.py` / `gen_axi_fsm_excl.py`, 恢复"排除后 TOGGLE / FSM 100"。

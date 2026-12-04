@@ -30,7 +30,7 @@
 
 现有 TB：`tb_hang_prot_a_wrap`（P1~P32）、`tb_hang_prot_b_wrap`（P1~P30）、`tb_hang_prot_gen_wrap`（P1~P30），三者 VM 回归全 PASS。
 
-已覆盖（故障/恢复/完整性为主）：reset/mbus 配置、死机恢复各相位、skid 弧与 FI、FIFO/计数器/寄存器完整性、OTD 饱和、DECERR、payload 变化（P26 类）、mcore 类路由（A-P12）、W 先于 AW（A-P4）、背靠背写（A-P3）。
+已覆盖（故障/恢复/完整性为主）：reset/mbus 配置、死机恢复各相位、skid 弧与 FI、FIFO/计数器/寄存器完整性、OTD 饱和、DECERR、payload 变化（P26 类）、mcore 类路由（A-P12）、W 先于 AW（A-P4）、背靠背写（A-P3）。**mbus 偏移译码（2026-12-03 修复）**：合法偏移仅 0x00..0x30 + 0xFC，0x34..0xFB 为保留空洞（读 0 / 写忽略）；三 TB 的寄存器完整性扫描段（A-P21 / B-P18 / GEN-P18）新增空洞 0x34..0xF8 逐偏移读 0 + 别名写守卫，修复前 0x40/0x80/0xC0 起的偏移镜像到低地址寄存器。
 
 **对本次目标的缺口**（本计划要补的）：
 

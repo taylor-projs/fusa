@@ -19,7 +19,7 @@ toggle 同步, 同步一律例化标准 sync 单元)。
 ## 2. CDC 结构 (MCP: 静态数据直采 + toggle 同步)
 
 数据通路一律直采"静止的电平", 不加同步 FF; 同步 FF 只用于两个单 bit
-控制 toggle, 例化标准 sync 单元 (`../common_modules/sync_2dff.sv` / `sync_dff.sv`,
+控制 toggle, 例化标准 sync 单元 (`../common_modules/rtl/sync_2dff.sv` / `sync_dff.sv`,
 FPGA / ASIC 仿真 / ASIC 后端工艺 cell 三分支):
 
 ![apb2mbus CDC 结构](apb2mbus_fig1_cdc.svg)
@@ -214,9 +214,8 @@ dup_ctrl 才需要规则 23 全套跨域握手, 这里结构上不需要)。
 
 | define | 分支 | 说明 |
 |--------|------|------|
-| `FPGA` | FPGA | 行为 RTL + ASYNC_REG 属性, Vivado/Quartus 识别为同步器链 |
-| `ASIC_SYNCELL` | ASIC 后端 | 例化工艺库 hardened cell; 须同时 `SYNC_2DFF_TECH_CELL=<cell名>` / `SYNC_DFF_TECH_CELL=<cell名>` 注入单元名, 端口映射按工艺库手册调整 |
-| (都不定义) | ASIC 仿真 (默认) | 行为模型; GLS 时由网表替代 |
+| `DG_SIM` + `HW_VP` | 仿真 | 行为 RTL（各设计 run 脚本两个宏都带: sync_2dff / fusa_rst_sync 选仿真分支用 `DG_SIM`, sync_dff 用 `HW_VP`） |
+| (都不定义) | ASIC 后端 (默认) | `sync_2dff` 每 bit 例化工艺库 2FF 同步宏 `macro_dsync`; `sync_dff` 按 `SAMSUNG_4LPP_6P25T` / `SAMSUNG_4LPP_7P94T` 例化工艺 DFF cell |
 
 ## 4. 验证
 

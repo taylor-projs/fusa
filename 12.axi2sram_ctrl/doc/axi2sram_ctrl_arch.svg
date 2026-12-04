@@ -50,7 +50,7 @@
   <text x="56" y="368" class="txt">· PERR 聚合 STA_PAR · rpar 读回程</text>
   <text x="56" y="388" class="txt">· 事件粘滞 STA_ERR/FAULT/LAT + 计数</text>
   <text x="56" y="408" class="txt">· BYPASS: image + axi 影子 (PERR8)</text>
-  <text x="56" y="428" class="txt">· rst_sync → axi_rstn (scan→top)</text>
+  <text x="56" y="428" class="txt" font-size="10.5">· fusa_rst_sync → axi_rstn (scan→top)</text>
   <text x="56" y="448" class="txt">· ESM 双轨三对 · ID=5AFE_A201</text>
   <line x1="56" y1="460" x2="292" y2="460" stroke="#CBD5E1"/>
   <text x="174" y="480" class="sm" text-anchor="middle">寄存器图: 0x00..0x34 + 0xFC (§7)</text>
@@ -96,9 +96,9 @@
   <text x="802" y="386" class="sm">M85 / NA300D 原语</text>
 
   <rect x="476" y="414" width="548" height="72" rx="6" fill="#ECFDF5" stroke="#34D399"/>
-  <text x="750" y="436" class="txt" text-anchor="middle" font-weight="bold" fill="#065F46">运行时 BYPASS — 初始化前一次配置, 运行期不切换</text>
-  <text x="750" y="454" class="sm" text-anchor="middle" fill="#047857">CFG_CTRL[1] keyed · 复位 0 = FuSa 默认 · 写后自动全片重扫 (busy 门控)</text>
-  <text x="750" y="472" class="sm" text-anchor="middle" fill="#047857">运行期误翻 → 破坏性重扫 + busy 显性 (读回与数据面永不静默分叉)</text>
+  <text x="750" y="436" class="txt" text-anchor="middle" font-weight="bold" fill="#065F46">运行时 ECC/BYPASS — 4bit 码字, 软件配置与扫片 (v4.5)</text>
+  <text x="750" y="454" class="sm" text-anchor="middle" fill="#047857">CFG_CTRL[3:0]=1111 开 ECC / 0000 旁路 (keyed) · 复位默认 bypass</text>
+  <text x="750" y="472" class="sm" text-anchor="middle" fill="#047857">硬件永不自动扫片 · INIT_REQ[8] 触发 · 完成 STA_INIT[1] DONE · 切换排他=软件契约</text>
 
   <!-- ============ core ↔ wrapper 箭头 ============ -->
   <line x1="560" y1="508" x2="560" y2="530" stroke="#475569" stroke-width="1.5" marker-end="url(#aS)"/>

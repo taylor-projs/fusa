@@ -80,7 +80,7 @@ module audio_sram_top #(
    //--------------------------------------------------------------------------
    // 域内连线
    //--------------------------------------------------------------------------
-   logic        sram_rstn_s;   // sram 域同步后复位 (rst_sync 输出, 给引擎)
+   logic        sram_rstn_s;   // sram 域同步后复位 (fusa_rst_sync 输出, 给引擎)
    logic        sram_reg_rstn; // regfile sram 域复位 (mbus_rstn 同步, 故障保留)
    logic        mon_en;
    logic        inj_on;
@@ -95,25 +95,19 @@ module audio_sram_top #(
    logic [32:0] m_rdata;
 
    //--------------------------------------------------------------------------
-   // sram 域复位同步 (规则 26): 复位同步收编在 top, 下层不再自行例化 rst_sync.
+   // sram 域复位同步 (规则 26): 复位同步收编在 top, 下层不再自行例化 fusa_rst_sync.
    //   u_sram_rst    : sram_rstn 同步到 sram_clk -> sram_rstn_s, 给 core 引擎
    //   u_sram_reg_rst: mbus_rstn 同步到 sram_clk -> sram_reg_rstn, 给 regfile
    //                   sram 域 (故障保留: sram 域单独复位时 sticky/影子不清)
    //--------------------------------------------------------------------------
-   rst_sync #(
-      .SYNC_LVL_NUM(2   ),
-      .DEF_VAL     (1'b0)
-   ) u_sram_rst (
+   fusa_rst_sync u_sram_rst (
       .clk      (sram_clk   ),
       .rstn     (sram_rstn  ),
       .scan_mode(scan_mode  ),
       .rstn_s   (sram_rstn_s)
    );
 
-   rst_sync #(
-      .SYNC_LVL_NUM(2   ),
-      .DEF_VAL     (1'b0)
-   ) u_sram_reg_rst (
+   fusa_rst_sync u_sram_reg_rst (
       .clk      (sram_clk     ),
       .rstn     (mbus_rstn    ),
       .scan_mode(scan_mode    ),

@@ -60,7 +60,7 @@
   <text x="610" y="366" class="txt">· u_err_st 粘滞捕获 (ena 门控 &amp; err_i)</text>
   <text x="610" y="386" class="txt">· fi_o = INJ_EN 开 ? FI 影子 : 00</text>
   <text x="610" y="406" class="txt">· 影子 flt ×4 → 2FF → 回 mbus 聚合</text>
-  <text x="610" y="426" class="txt">· u_mod_rst: rst_sync (scan 旁路)</text>
+  <text x="610" y="426" class="txt">· u_mod_rst: fusa_rst_sync (scan 旁路)</text>
 
   <line x1="470" y1="446" x2="600" y2="446" stroke="#DC2626" stroke-width="1.8" marker-end="url(#aR)"/>
   <text x="535" y="438" class="cdc" text-anchor="middle">req_t → 2FF → req_edge</text>
@@ -85,5 +85,5 @@
   <rect x="16" y="630" width="1048" height="70" rx="6" fill="#F8FAFC" stroke="#CBD5E1"/>
   <text x="28" y="650" class="txt">命令跨域 (红 →): wr_fire 锁存 {wsel_q,wdata_q,wpar_q} + req_t 翻转; mod 侧 STAGES-2FF + req_edge 译码 (payload 飞行中静止 ≥STAGES 拍)</text>
   <text x="28" y="668" class="txt">状态回程 (红 ←): ack_t 每 req_edge 拍翻转 · err_st/err_raw 电平 sync_dff+reg_wrap · 影子 flt ×4 sync_2dff 打包回 mbus 聚合 PERR</text>
-  <text x="28" y="686" class="txt">复位: rstn 两域共源异步断言 (系统级同时断言对齐握手); mod 域释放经 u_mod_rst (rst_sync, scan_mode 旁路) 对齐 mod_clk</text>
+  <text x="28" y="686" class="txt">复位: rstn 两域共源异步断言 (系统级同时断言对齐握手); mod 域释放经 u_mod_rst (fusa_rst_sync, scan_mode 旁路) 对齐 mod_clk</text>
 </svg>

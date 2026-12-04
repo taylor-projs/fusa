@@ -23,7 +23,7 @@
 #   SIDE 部署结构常量:  edc_core GEN 方向 req/rsp 半侧 err 恒 0 + 非生成方向
 #                       user_o 恒 0 + GEN 方向 user 输入绑 0; edc_regfile 内
 #                       err 链 GEN 半侧 (含 err_st/fault_st 输出) + 跟随型
-#                       wrap (wr 绑 1'b1) 数据 GEN 半侧; rst_sync scan_mode
+#                       wrap (wr 绑 1'b1) 数据 GEN 半侧; fusa_rst_sync scan_mode
 #                       绑 0; mbus addr[15:9] (实例号 <=2, bit8 已是最高位)
 #                       + addr[1:0] (字对齐, edc_core/edc_regfile/edc_top)
 #   寄存器地图常量:    edc_regfile perr[4]/perr[10] (CLR_MASK/pos 影子组随
@@ -174,7 +174,7 @@ GEN_INSTS = (["tb_edc_side.u_ms.g_req_gen." + s for s in REQ_SITES]
 #     (含 rin) / 镜像 err_s2,fault_s2 / 组合 err_nxt,fault_nxt / 跟随 wrap
 #     (u_err_st,u_fault_st,u_err2,u_fault2: wr 端口 RTL 常量绑 1'b1, 数据
 #     = err_nxt/err_s1 的 GEN 半侧) 恒 0.
-#  (c) rst_sync (regfile 内 u_rst_sync): scan_mode 例化绑 1'b0 (DFT 信号,
+#  (c) fusa_rst_sync (regfile 内 u_rst_sync): scan_mode 例化绑 1'b0 (DFT 信号,
 #     仿真激励不可达).
 #  (d) addr[15:9]: 实例号 [15:8] 只有 0/1/2 (两个 core + 聚合器, bit8 已是
 #     最高有效位), mbus 上 addr[15:9] 恒 0; 两个 TB 同构 (tb_edc_top 经
@@ -236,7 +236,7 @@ INST_STRUCT_RULES = (
     + [(o + ".u_edc_regfile", [_half("addr", 15, 9), _half("r.wsel_q", 4, 4),
                                _half("rin.wsel_q", 4, 4)] + RF_MAPCONST)
        for o in OBS]
-    # rst_sync scan_mode 绑 0 (4 个 core 的 regfile 各一)
+    # fusa_rst_sync scan_mode 绑 0 (4 个 core 的 regfile 各一)
     + [(c + ".u_edc_regfile.u_rst_sync", [_whole("scan_mode")])
        for c in CORES]
     # edc_top 聚合器 (两 TB 各一): addr[15:9] + addr[1:0] (字对齐) +
@@ -327,7 +327,7 @@ out = ["// ==================================================================",
        "// 由 gen_tgl_excl.py 依据 urg full-exclusion 模板生成; 排除项全部为",
        "// 结构上恒 0/恒 1 的位 (零扩展填充 / 未用注入向量位 / GEN 模式屏蔽",
        "// 输出与 SIDE 部署半侧 err·user_o 向量 / 跟随 wrap 常量半侧与 wr 绑定 /",
-       "// rst_sync scan_mode 绑 0 / mbus addr[15:9] 实例号域), 与激励无关,",
+       "// fusa_rst_sync scan_mode 绑 0 / mbus addr[15:9] 实例号域), 与激励无关,",
        "// 任何测试都翻不动.",
        "// RTL 改动后需重新生成 (见脚本头注释).",
        "// ==================================================================",
@@ -373,7 +373,7 @@ for path, items in INST_STRUCT_RULES:
 #   edc_core: 无参段 = top 观测形状 (user_o 全恒 0); SIDE=0/1 参数段 =
 #     side 单实例形 (GEN 半侧常量, 同 MS/SL 实例规则);
 #   reg_wrap W=32 段: 仅聚合器 5 wrap, 数据口 2/1 位网络零扩 -> [31:2] 恒 0;
-#   rst_sync scan_mode: 所有例化绑 1'b0 (DFT);
+#   fusa_rst_sync scan_mode: 所有例化绑 1'b0 (DFT);
 #   edc_gen: 模板无该模块段 -- dut/core 内部 gen 引擎的 i_inj_* 接各自
 #     regfile (活), 模块视图真覆盖, 不排除.
 MOD_STRUCT_RULES = [
@@ -414,7 +414,7 @@ MOD_STRUCT_RULES = [
     # wdata/rdata/r.data_q/rin.data_q [31:2] 结构恒 0
     (r"^MODULE: reg_wrap \( parameter W=32,RESET=0 \)\s*$",
      [(s, 31, 2) for s in ("wdata", "rdata", "r.data_q", "rin.data_q")]),
-    (r"^MODULE: rst_sync",
+    (r"^MODULE: fusa_rst_sync",
      [("scan_mode", None, None)]),
 ]
 

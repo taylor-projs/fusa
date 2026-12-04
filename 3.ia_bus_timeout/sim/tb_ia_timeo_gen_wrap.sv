@@ -34,7 +34,10 @@
 //       REG_SELFTEST via CFG_REGST 0x28 (house key 1010, bit = 2+组号)
 //   P7  normal traffic: read/write bursts + same-port RD/WR concurrency
 //       (fork) + to_clear during pending
-//   P9  mbus address sweep: unaligned / out-of-range / addr[7:6] alias /
+//   P9  mbus address sweep: unaligned / out-of-range / hole offsets
+//       0x2C..0xF8 read 0 + alias-write guard (2026-12-03: the range check
+//       covers addr[7:2]; before that addr[7:6] were unchecked and
+//       0x40/0x80/0xC0+ mirrored the low registers) /
 //       instance decode (01xx=dut1 and 02xx=agg are MAPPED now; the
 //       wrong-instance sweep uses unmapped 03xx..FFxx) + dut1/agg ID
 //       readback + CFG_REGST WO/bad-key no-op
@@ -112,6 +115,11 @@ module tb_ia_timeo_gen_wrap;
     logic [31:0] rd0, rd1, rd2;
     logic        rp0, rp1, rp2;
     logic [31:0] rd_val, rd_val2;
+    logic [31:0] hole_en_b;              // P9 空洞别名守卫: SCMCNTRL 基线
+    logic [31:0] hole_th_b;              // P9: SCMTHRESH0 基线
+    logic [35:0] hole_cmd_b;             // P9: 锁存命令 {wsel_q, wdata_q} 基线
+                                          //   (空洞写不得发起 CDC 命令; req_t 是
+                                          //   toggle, 对偶数笔命令是盲的, 故比锁存值)
 
     integer errors = 0;
     integer rail_fi = 0;                // gates the rail watcher during P16 FI
@@ -1052,7 +1060,7 @@ module tb_ia_timeo_gen_wrap;
         repeat (10) @(negedge aclk0);
 
         // ---- P0: DFT scan_mode bypass of the core reset synchronizer ------
-        // (rst_sync output mux: scan_mode=1 -> axi_rstn_s follows raw axi_rstn directly)
+        // (fusa_rst_sync output mux: scan_mode=1 -> axi_rstn_s follows raw axi_rstn directly)
         scan_mode = 1;
         rstn0 = 0; rstn1 = 0;
         #1;                                   // settle, no clock edge needed
@@ -1332,11 +1340,47 @@ module tb_ia_timeo_gen_wrap;
         mb_raw_wr(16'h00FC, 32'hDEAD_BEEF);   // RO -> dropped
         mb_raw_rd(16'h00FC, rd_val);
         if (rd_val !== 32'h4941_0002) begin $display("ERR: ID@0xFC write not dropped (%h)", rd_val); errors++; end
-        // alias offsets (addr[7:6] non-zero): decode mirrors low offsets
-        mb_raw_rd(16'h0040, rd_val);   // aliases wsel 0
-        mb_raw_rd(16'h0080, rd_val);
-        mb_raw_rd(16'h00C0, rd_val);
-        mb_raw_wr(16'h0040, 32'h0);    // no-op (r2a W1C of 0)
+        // hole offsets 0x2C..0xF8 (2026-12-03 fix: the range check covers
+        // addr[7:2]). Before, range_ok only compared wsel (=addr[5:2]) and
+        // 0x40/0x80/0xC0+ MIRRORED the low registers -- this block used to
+        // just read 0x40/0x80/0xC0 unchecked ("decode mirrors low offsets").
+        // Non-vacuous: ENA / THR0 / THR1 alias to 0x50/0x54/0x58 (+0x40 /
+        // +0x80 copies) and read non-zero under the old decode.
+        for (int k = 11; k <= 62; k++) begin
+            mb_raw_rd(16'h0000 + 16'd4 * k[15:0], rd_val);
+            if (rd_val !== 32'h0) begin
+                $display("ERR: hole offset %02h reads %h != 0", 4 * k, rd_val);
+                errors++;
+            end
+        end
+        // alias writes (would take effect if the offset aliased a real
+        // register): THR0 := 0xBEEF via 0x54, then the OPPOSITE ENA code
+        // via 0x50 (ENA is off at P9, so writing "off" would be a no-op and
+        // hide an alias) -> registers untouched and no CDC command.
+        // Writes are spaced by the CFG_BUSY poll and ENA gets a full
+        // cross-domain round trip before its readback: back-to-back raw
+        // writes would be dropped by the busy window and hide an alias
+        // (first mutation run: these checks passed under the old decode).
+        mb_rd(8'h10, hole_en_b);
+        mb_rd(8'h14, hole_th_b);
+        hole_cmd_b = {dut0.u_ia_bus_timeo_regfile.r_mb.wsel_q,
+                      dut0.u_ia_bus_timeo_regfile.r_mb.wdata_q};
+        mb_wr_wait(8'h54, 32'h0000_BEEF);
+        mb_wr_wait(8'h50, hole_en_b[3:0] == 4'hF ? 32'h0000_00A0
+                                                 : 32'h0000_00AF);
+        repeat (60) @(negedge mbus_clk);
+        mb_rd(8'h10, rd_val);
+        if (rd_val[3:0] !== hole_en_b[3:0]) begin
+            $display("ERR: alias write @50 hit SCMCNTRL (%h)", rd_val); errors++;
+        end
+        mb_rd(8'h14, rd_val);
+        if (rd_val !== hole_th_b) begin
+            $display("ERR: alias write @54 hit SCMTHRESH0 (%h)", rd_val); errors++;
+        end
+        if ({dut0.u_ia_bus_timeo_regfile.r_mb.wsel_q,
+             dut0.u_ia_bus_timeo_regfile.r_mb.wdata_q} !== hole_cmd_b) begin
+            $display("ERR: hole write latched a CDC command"); errors++;
+        end
         // instance field addr[15:8]: 01xx = dut1 (mapped), 02xx = agg
         // (mapped) - read them back through the OR merge
         mb_raw_rd(16'h0100, rd_val); if (rd_val !== 32'h0) begin $display("ERR: dut1 status not 0 at P9 (%h)", rd_val); errors++; end

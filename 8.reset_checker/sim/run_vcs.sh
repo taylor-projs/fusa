@@ -29,13 +29,13 @@ cat > cm_hier.cfg <<EOF
 +tree tb_reset_checker.dut
 EOF
 
-vcs -full64 -sverilog -timescale=1ns/1ps \
+vcs -full64 -sverilog +define+DG_SIM +define+HW_VP -timescale=1ns/1ps \
     -debug_access+all -kdb -lca \
     +define+DUMP_FSDB \
     $CM -cm_dir simv.vdb -cm_hier cm_hier.cfg \
     -top tb_reset_checker \
-    ../../common_modules/rst_sync.sv \
-    ../../common_modules/reg_wrap.sv \
+    ../../common_modules/rtl/fusa_rst_sync.sv \
+    ../../common_modules/rtl/reg_wrap.sv \
     ../rtl/reset_checker_regfile.sv \
     ../rtl/reset_checker_core.sv \
     ../rtl/reset_checker_top.sv \

@@ -52,15 +52,15 @@ fi
 # Verdi PLI (-P novas.tab pli.a) only adds UFTMD "multiply defined" warnings.
 # For OLD VCS, re-add:  -P "$VERDI_HOME/share/PLI/VCS/LINUX64/novas.tab" \
 #                          "$VERDI_HOME/share/PLI/VCS/LINUX64/pli.a"
-vcs -full64 -sverilog -timescale=1ns/1ps \
+vcs -full64 -sverilog +define+DG_SIM +define+HW_VP -timescale=1ns/1ps \
     -debug_access+all -kdb -lca \
     +define+DUMP_FSDB \
     $CMFLAGS \
     -top tb_cmm_top \
-    ../../common_modules/rst_sync.sv \
-    ../../common_modules/sync_dff.sv \
-    ../../common_modules/sync_2dff.sv \
-    ../../common_modules/reg_wrap.sv \
+    ../../common_modules/rtl/fusa_rst_sync.sv \
+    ../../common_modules/rtl/sync_dff.sv \
+    ../../common_modules/rtl/sync_2dff.sv \
+    ../../common_modules/rtl/reg_wrap.sv \
     ../rtl/cmm_core.sv \
     ../rtl/cmm_regfile.sv \
     ../rtl/cmm_top.sv \

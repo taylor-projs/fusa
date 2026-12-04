@@ -1,7 +1,7 @@
 # FuSa IP 用户指南 (fusa_ip_user_guide)
 
-> **生成**: 2026-11-07; **2026-11-08 复核刷新** (RTL 演进: dup_ctrl v3 双域 regfile / parity 与 ia 两级独立 IP 架构 + 聚合器 / rpar 读回程奇偶叶端契约全仓铺开); **2026-11-25 增补 11/12/13** (audio_sram / axi2sram_ctrl / aon_ctrl)。内容为 fusa 仓库 12 个交付 RTL IP + common_modules 公共单元的汇总快照。
-> **权威性**: 参数/端口以各 IP RTL 端口声明为准, 寄存器以各 regfile RTL 为准; 本文档与源冲突时以源为准。首次汇总发现的各设计 doc/ 过期点共 18 处, 已全部按 RTL 修正正文, 清单见附录 B。
+> **生成**: 2026-11-07; 2026-11-08 复核刷新 (dup_ctrl v3 双域 regfile / parity 与 ia 两级独立 IP 架构 + 聚合器 / rpar 读回程奇偶叶端契约); 2026-11-25 增补 audio_sram / axi2sram_ctrl / aon_ctrl; **2026-11-30 对照仓库现状刷新: 删除仓内已不存在的设计 (5.esm 整章 / common_modules 的 reg_wrap_secded / 附录中不存在的 10.tmp、covx.py、空目录 7.l1_fchm), 章号顺延重排, 附录 A 补 14.sysctrl**; **2026-12-04 对照仓库现状刷新**: 五个 mbus 叶端 (hang_prot / ia_bus_timeout / dup_ctrl / audio_sram / axi2sram_ctrl) 的偏移译码修复 (范围检查改比 `addr[7:2]`, 高位偏移不再镜像低地址寄存器 —— 见"通用约定·偏移译码"与各章寄存器节); 第 11 章 axi2sram_ctrl 按 RTL v4.2~v4.6 重写 (上电默认 BYPASS / 硬件不再自动扫片 / ECC 使能 4bit 码字 + INIT_REQ / 新端口 `oc_sram_rdy_o` / CFG_INJ 读回修复); 第 12 章补 aon_ctrl 的译码现状注记; 同日 `mcu_sram_wrapper` 的注错掩码为综合性改写 (`$clog2(pos)` → 常量循环, 接口/寄存器不变)。18 个模块的端口/参数名与 10 个 regfile 头注释的寄存器表已用脚本按名称对照 RTL, 除新增端口外无其它漂移 (位宽/位域未逐项核对)**。内容为 fusa 仓库 11 个交付 RTL IP + common_modules 公共单元的汇总快照。
+> **权威性**: 参数/端口以各 IP RTL 端口声明为准, 寄存器以各 regfile RTL 为准; 本文档与源冲突时以源为准。首次汇总发现的各设计 doc/ 过期点共 16 处 (原 18 处中 2 处属已删除的 esm 设计, 随之移除), 已全部按 RTL 修正正文, 清单见附录 B。
 > **章节结构**: 按 IP (目录名) 逐章统计, 每章 = 概述 / 参数 / IO 接口 / 寄存器 / 信息来源 五节。
 
 ## 总览
@@ -12,15 +12,14 @@
 | 2 | 2.parity | `edc_core` (×N, 单 AXI 口旁路) + `edc_top` (聚合器) | mbus leaf | NIC 每条 AXI4 端口的旁路 EDC 监控 (SIDE 定 GEN/CHK 角色) + per-core fault/rail 聚合 |
 | 3 | 3.ia_bus_timeout | `ia_bus_timeo_core` (×N, 单口) + `ia_bus_timeo_top` (聚合器) | mbus leaf | AXI 握手 req2accept/req2resp 超时监视 (只观测) + per-core fault/rail 聚合 |
 | 4 | 5.cmm | `cmm_top` | mbus leaf | N_DUT 路时钟监视 (窗口比值计数, FAIL_FREQ/DEAD) |
-| 5 | 5.esm | `esm_core` | 同步 reg 接口 (wr/rd/addr) | 全芯片错误聚合 (G1/G2/G3 分组, 中断 + nERROR 引脚) |
-| 6 | 6.apb2mbus | `apb2mbus` | APB3 从端 / mbus 主端 | APB↔mbus CDC 桥 (MCP 直采 + drain; 0xFF 本地诊断面 ID/STA_EVT/CFG_INJ, 事件粘滞电平双轨送 fchm) |
-| 7 | 8.reset_checker | `reset_checker_top` | mbus leaf | POR 复位双轨 (p/m) 一致性检查 + 32 拍滤波 |
-| 8 | 9.int_prot | `int_prot_top` | mbus leaf | NUM_INT 对互补中断 (spi/spi_chk) 数量/时间失配检测 |
-| 9 | 10.dup_ctrl | `dup_ctrl_top` | mbus leaf | DCLS err 捕获粘滞 + 故障注入 (FI) 寄存器化 (v3 双域 regfile) |
-| 10 | common_modules | 5 个叶单元 | — | 全仓单一源: 同步器 / 复位同步器 / 寄存器保护 wrap |
-| 11 | 11.audio_sram | `audio_sram_top` | mbus leaf | 音频 32bit SRAM (33,32) 奇偶包封 (只检不纠 + 地址折入错行检出) |
-| 12 | 12.axi2sram_ctrl | `axi2sram_ctrl_top` | mbus leaf | AXI4 256bit 从端 SRAM 控制器 ((266,256) 单码字 ECC + 数据面防护 + 初始化/BYPASS) |
-| 13 | 13.aon_ctrl | `aon_ctrl_top` | APB3 从端 | AON 域 L1/L2 FCHM 错误码捕获 (纯捕获状态面) |
+| 5 | 6.apb2mbus | `apb2mbus` | APB3 从端 / mbus 主端 | APB↔mbus CDC 桥 (MCP 直采 + drain; 0xFF 本地诊断面 ID/STA_EVT/CFG_INJ, 事件粘滞电平双轨送 fchm) |
+| 6 | 8.reset_checker | `reset_checker_top` | mbus leaf | POR 复位双轨 (p/m) 一致性检查 + 32 拍滤波 |
+| 7 | 9.int_prot | `int_prot_top` | mbus leaf | NUM_INT 对互补中断 (spi/spi_chk) 数量/时间失配检测 |
+| 8 | 10.dup_ctrl | `dup_ctrl_top` | mbus leaf | DCLS err 捕获粘滞 + 故障注入 (FI) 寄存器化 (v3 双域 regfile) |
+| 9 | common_modules | 4 个叶单元 | — | 全仓单一源: 同步器 / 复位同步器 / 寄存器保护 wrap |
+| 10 | 11.audio_sram | `audio_sram_top` | mbus leaf | 音频 32bit SRAM (33,32) 奇偶包封 (只检不纠 + 地址折入错行检出) |
+| 11 | 12.axi2sram_ctrl | `axi2sram_ctrl_top` | mbus leaf | AXI4 256bit 从端 SRAM 控制器 ((266,256) 单码字 ECC + 数据面防护 + 运行时 ECC/BYPASS, 扫片仅由软件触发)) |
+| 12 | 13.aon_ctrl | `aon_ctrl_top` | APB3 从端 | AON 域 L1/L2 FCHM 错误码捕获 (纯捕获状态面) |
 
 ## 目录
 
@@ -28,15 +27,14 @@
 - 2. 2.parity — parity/edc
 - 3. 3.ia_bus_timeout — ia_bus_timeo
 - 4. 5.cmm — cmm
-- 5. 5.esm — esm
-- 6. 6.apb2mbus — apb2mbus
-- 7. 8.reset_checker — reset_checker
-- 8. 9.int_prot — int_prot
-- 9. 10.dup_ctrl — dup_ctrl
-- 10. common_modules — 公共基础单元
-- 11. 11.audio_sram — audio_sram
-- 12. 12.axi2sram_ctrl — axi2sram_ctrl
-- 13. 13.aon_ctrl — aon_ctrl
+- 5. 6.apb2mbus — apb2mbus
+- 6. 8.reset_checker — reset_checker
+- 7. 9.int_prot — int_prot
+- 8. 10.dup_ctrl — dup_ctrl
+- 9. common_modules — 公共基础单元
+- 10. 11.audio_sram — audio_sram
+- 11. 12.axi2sram_ctrl — axi2sram_ctrl
+- 12. 13.aon_ctrl — aon_ctrl
 - 附录 A. 仓库内非交付 RTL 的目录与工具
 - 附录 B. 本次汇总发现的 RTL/文档不一致清单
 
@@ -46,11 +44,12 @@
 
 - 接口信号: `ce`(单拍命令使能) / `wr` / `addr[15:0]`(`[15:8]`=实例号 IDX, `[7:0]`=字节偏移) / `wdata[31:0]` / `par` / `rdata[31:0]`(组合返回, 零等待) / `rpar`(读回程偶校验, 见下)。
 - **无 wait/error 通道**: 非对齐、越界、写只读、错实例访问一律静默丢弃 (读回 0), SW bug 靠状态位发现。
+- **偏移译码 (2026-12-03 修复)**: 合法偏移 = 各 IP 寄存器总表所列 + ID 0xFC, **其余一律为保留空洞 (读 0 / 写忽略 / 不发起 CDC 命令)**。hang_prot / ia_bus_timeout / dup_ctrl / audio_sram / axi2sram_ctrl 五个 regfile 的范围检查此前只比 `wsel` (`addr[5:2]`; axi2sram 为 `addr[6:2]`), 高位偏移线不参与译码 —— 0x40 / 0x80 / 0xC0 (axi2sram 仅 0x80) 起的偏移会**镜像**到低地址寄存器 (地址线单点翻转可把本应落空洞的访问变成对真实寄存器的写); 现统一为 `range_ok = (addr[7:2] <= 末寄存器偏移>>2) || id_sel`。空洞范围: hang_prot 0x34..0xFB / ia_bus_timeout 0x2C..0xFB / dup_ctrl 与 audio_sram 0x24..0xFB / axi2sram_ctrl 0x40..0xFB。cmm / reset_checker / int_prot 本就按完整 `addr[7:0]` 精确比较、edc 按 `addr[7:2]` 全量 + 范围判断, 无此问题; 13.aon_ctrl (APB3) 为同类结构, 尚未修改 (见第 12 章)。
 - **命令在途奇偶** `par = ^{addr, wr, wdata}`: 每条命令 ce 拍检查 (与实例译码无关); 失配 = APB→mbus 通路在途 1bit 损坏, fail-safe: 写不落任何寄存器 + 读驱 0 + 锁 PERR_CMD。
 - **读回程奇偶** `rpar = ^rdata` (2026-11-08 全仓叶端契约): 叶端**无条件组合驱动** (不做选中/命令门控; 未选中或坏命令时 rdata=0 → rpar=0, 集成侧 OR 网合并天然成立); apb2mbus 桥读命令完成拍比对, 失配 = mbus→APB 回程在途 1bit 损坏 → 该笔 pslverr + `rpar_flt` 粘滞电平双轨送 fchm (2026-11-10 改粘滞, W1C 清)。双翻转 (数据+奇偶同时) 为 parity 极限, 属文档化残余风险。
 - **CDC 写纪律**: 跨域配置写经 toggle 握手 (req_t/req_edge/ack_t); 写前轮询 CFG_BUSY == 0, busy 时到达的写被丢弃并置 WR_DROPPED (fail-visible)。
 - **双域寄存器面标准** (rtl-coding-style 规则 23, 样板 `3.ia_bus_timeo_regfile` / `2.parity/edc_regfile` / `10.dup_ctrl/rtl/dup_ctrl_regfile` v3): 凡模块带第二时钟域, regfile 是唯一双域模块 (全部 CDC 收编, top 除复位同步外只剩端口壳); 每个寄存器都是所在域的 reg_wrap (SW 直写面 = mbus 域 image, 功能消费面 = 功能域 shadow, 状态/sticky 放信号源所在域); 一次合法写两域同施 (image 当拍 + 影子经握手); 在途保护 = 写锁存奇偶 lane + 命令奇偶 W=1 wrap; 影子侧对 key/码字复检 (双门); 复位同步见下条规则 26。
-- **复位同步标准** (rtl-coding-style 规则 26): 复位同步一律收编在设计 top, 下层 regfile/core/macro 不再自行例化 `rst_sync` (`scan_mode` 在 top 旁路)。有独立功能域裸复位的 IP 采用**双 `rst_sync`**: 功能域裸复位同步后给 core/macro/checker 引擎, `mbus_rstn` 同步到功能域时钟后专门给 regfile 非 mbus 域; 因此功能域单独复位只重启引擎, regfile 配置影子与 sticky 故障保留, sticky 须 W1C 才清 (`mbus_rstn` 全局复位除外)。双路实例为 `1.hang_prot` (`u_aclk_rst`/`u_aclk_reg_rst`)、`2.parity` (`u_axi_rst`/`u_mod_rst`)、`3.ia_bus_timeout` (`u_axi_rst`/`u_axi_reg_rst`)、`11.audio_sram` (`u_sram_rst`/`u_sram_reg_rst`)、`12.axi2sram_ctrl` (`u_axi_rst`/`u_axi_reg_rst`)。`5.cmm`/`10.dup_ctrl` 已删除独立 ref/mod 复位端口, 分别由 `mbus_rstn`/`rstn` 单源经 top 一路 `rst_sync` 供给功能域 regfile (cmm 还统一复位 core FSM)。
+- **复位同步标准** (rtl-coding-style 规则 26): 复位同步一律收编在设计 top, 下层 regfile/core/macro 不再自行例化 `fusa_rst_sync` (`scan_mode` 在 top 旁路)。有独立功能域裸复位的 IP 采用**双 `fusa_rst_sync`**: 功能域裸复位同步后给 core/macro/checker 引擎, `mbus_rstn` 同步到功能域时钟后专门给 regfile 非 mbus 域; 因此功能域单独复位只重启引擎, regfile 配置影子与 sticky 故障保留, sticky 须 W1C 才清 (`mbus_rstn` 全局复位除外)。双路实例为 `1.hang_prot` (`u_aclk_rst`/`u_aclk_reg_rst`)、`2.parity` (`u_axi_rst`/`u_mod_rst`)、`3.ia_bus_timeout` (`u_axi_rst`/`u_axi_reg_rst`)、`11.audio_sram` (`u_sram_rst`/`u_sram_reg_rst`)、`12.axi2sram_ctrl` (`u_axi_rst`/`u_axi_reg_rst`)。`5.cmm`/`10.dup_ctrl` 已删除独立 ref/mod 复位端口, 分别由 `mbus_rstn`/`rstn` 单源经 top 一路 `fusa_rst_sync` 供给功能域 regfile (cmm 还统一复位 core FSM)。
 
 **house 寄存器惯例** (各 IP 布局不同但遵守同一惯例):
 
@@ -259,7 +258,7 @@ FuSa / ESM 输出（双轨，aclk 域；应路由到不同 ESM 组，使坏掉�
 
 **总线访问机制**（mbus leaf，协议与 apb2mbus 相同）：
 
-- 偏移基地址由 SoC 集成决定；`mbus_addr[15:8]` = 实例号（须等于参数 `IDX`），`[7:0]` = 字节偏移。仅 32 位字对齐访问；非对齐、越界、写只读目标一律静默丢弃（SW bug；mbus 无 wait/error 通道）。
+- 偏移基地址由 SoC 集成决定；`mbus_addr[15:8]` = 实例号（须等于参数 `IDX`），`[7:0]` = 字节偏移。仅 32 位字对齐访问；非对齐、越界、写只读目标一律静默丢弃（SW bug；mbus 无 wait/error 通道）。**合法偏移只有 0x00–0x30 与 0xFC（ID）；0x34–0xFB 整段为保留空洞**（读 0 / 写忽略 / 不发起 CDC 命令；2026-12-03 修复：`range_ok` 改比 `addr[7:2]`，此前 `addr[7:6]` 不参与译码，0x40/0x80/0xC0 起的偏移镜像到 0x00–0x30）。
 - 命令奇偶 `mbus_par = ^({addr, wr, wdata})` 在**每次** `ce` 检查（与实例译码无关——被损坏的地址不可信任其选择）：失配时写被阻断、读门控为 0，并锁存 `PERR_CMD`（`STA_PAR[12]`）。
 - 零等待：`mbus_rdata` 组合返回；未选中或坏奇偶时读 0（集成层做分布式 OR 总线）。
 - CDC：mbus→aclk 为单飞 toggle 握手（写在飞期间数据稳定，不用 Gray 码）；握手忙时到达的写被**丢弃**并置粘滞 `WR_DROPPED`（`SCMIAFUSTAT[5]`）——依赖写之前须轮询 `CFG_BUSY`（`SCMIAFUSTAT[4]`）为 0，或间隔一个握手往返（约 3 aclk + 2 mbus 拍）。aclk→mbus 为 2 拍同步：粘滞状态位逐位独立、恒一致；动态多比特值（IASTAT/OTD/阈值回读/ena_rd）读取可能竞态，仅影响观测，重读解决。
@@ -267,7 +266,7 @@ FuSa / ESM 输出（双轨，aclk 域；应路由到不同 ESM 组，使坏掉�
 - 使能码字：`SCMCNTRL.ENA` 0xF 开 / 0x0 关（汉明距 4），非法码字被监视器拒绝；动作写（TO_CLR 等）必须保 ENA=0xF。
 - W1C 语义：写 1 清对应位；W1C 相对并发错误置位有 CPU 优先（TI TRM 3.2.2）；故障源仍存活时清后下一拍重新置位（"清不掉 = 故障持续"）。
 - 静息读值：`STA_PAR` 静息读 0x00000002（仅 PAR_FAULT_N=1）；`CFG_REGST` 与地址空洞读恒 0。
-- 复位：两个顶层均收编双 `rst_sync`——`u_aclk_rst` (`rstn` → `ia_bus_aclk`) 给 core/recover/bdry_in/wskid 等引擎，`u_aclk_reg_rst` (`mbus_rstn` → `ia_bus_aclk`) 给 regfile aclk 域，下层不再自行例化。aclk 域单独复位时 regfile 配置影子和 sticky 故障保留，sticky 由 W1C 清；`mbus_rstn` 为寄存器面两域的全局复位。注：design.md §10.2 写作"presetn 与 rst 同源同步释放"，RTL 端口名为 `mbus_rstn` / `rstn`（无 presetn），以 RTL 为准。
+- 复位：两个顶层均收编双 `fusa_rst_sync`——`u_aclk_rst` (`rstn` → `ia_bus_aclk`) 给 core/recover/bdry_in/wskid 等引擎，`u_aclk_reg_rst` (`mbus_rstn` → `ia_bus_aclk`) 给 regfile aclk 域，下层不再自行例化。aclk 域单独复位时 regfile 配置影子和 sticky 故障保留，sticky 由 W1C 清；`mbus_rstn` 为寄存器面两域的全局复位。注：design.md §10.2 写作"presetn 与 rst 同源同步释放"，RTL 端口名为 `mbus_rstn` / `rstn`（无 presetn），以 RTL 为准。
 
 寄存器总表（13 个寄存器 0x00–0x30 + ID 殿后 0xFC；0x2C/0x30 为 v3.4/v3.6 增补）：
 
@@ -380,7 +379,7 @@ FuSa / ESM 输出（双轨，aclk 域；应路由到不同 ESM 组，使坏掉�
 
 | 位 | 字段 | 访问 | 说明 |
 |---|---|---|---|
-| [31:0] | ID | R | 常量 0x4841_0001 = "HA" v1（house standard 殿后）；仅 `addr[7:0]==8'hFC` 精确译码，0x3C/0x7C/0xBC 落在越界读 0（据 design.md §7.1） |
+| [31:0] | ID | R | 常量 0x4841_0001 = "HA" v1（house standard 殿后）；仅 `addr[7:0]==8'hFC` 精确译码；0x34–0xFB 整段为保留空洞、读 0（2026-12-03 起 `range_ok` 覆盖 `addr[7:2]`；此前 0x3C/0x7C/0xBC 越界读 0，而 0x40/0x80/0xC0 起的其它高偏移会别名到低地址寄存器；据 design.md §7.1） |
 
 软件配置/服务序列（上电初始化、S1 出向超时恢复、S2 入向 QSR_REL 隔离释放）参见 `hang_prot_design.md` §7.3–§7.5。
 
@@ -409,7 +408,7 @@ FuSa / ESM 输出（双轨，aclk 域；应路由到不同 ESM 组，使坏掉�
 | `WSKID_BEATS` | 16 | W skid 每 slot 最大缓存拍数（写突发拍数上限） |
 | `NSLOT` | 2 | W skid ring 深度（v2.4；2 ≤ NSLOT ≤ OTD_MAX） |
 
-与 `mcu2main`（§1.2，17 个）参数集**完全同名同义**（v3.9 起入向 `bdry_in` 与出向 `recover` 共用同一套字段匹配参数 / 同一段匹配逻辑，集成配方统一；旧入向位域参数 `N_AR_CLASS` / `AR_CLS_LSB` 已退役；`N_MCORE` 同步改名 `N_DIST_CLS` = 总类数含 others）。
+与 `mcu2main`（§1.2，22 个）参数集**完全同名同义**（v3.9 起入向 `bdry_in` 与出向 `recover` 共用同一套字段匹配参数 / 同一段匹配逻辑，集成配方统一；旧入向位域参数 `N_AR_CLASS` / `AR_CLS_LSB` 已退役；`N_MCORE` 同步改名 `N_DIST_CLS` = 总类数含 others）。
 
 ### 1.6 `hang_prot_main2mcu_top` IO 接口 (Ports)
 
@@ -446,7 +445,7 @@ FuSa / ESM 输出（双轨，aclk 域；应路由到不同 ESM 组，使坏掉�
 - GEN 方向注错只翻 EDC 位 (数据位槽位忽略, **永不破坏 payload**), 本地不置位 —— 由链路对端 CHK 检出上报 (对端表现为 err+fault, organic); CHK 方向注错语义不变 (数据位/校验位/force, 本侧 err 置位且被编码使能掩蔽出 fault)。
 - `edc_top` (顶层 `rtl/edc_top.sv`): 独立 mbus leaf, 不接入任何 AXI 信号。四件事: (1) per-core sticky status (STA_ERR/STA_FAULT); (2) per-core 寄存器奇偶 sticky (STA_PARCORE, 与站点 fault 不同失效模式分开查询); (3) 输入轨互补校验 (每 core 三对轨逐拍查真/反轨同值违例, STA_RAIL 粘滞 + rail_fault 双轨; 真值捕获仍用真轨, 违例只上报不改写); (4) 聚合 fault 双轨送 ESM (esm_err/esm_fault/reg_par_fault/rail_fault 各带反轨)。core 自带 ESM 双轨仍直出可用 (独立冗余通道); **core 的 reg_par_fault 不并入 STA_ERR/STA_FAULT**, 走 STA_PARCORE 单独聚合。
 - 子模块: `edc_regfile` (双域寄存器文件: cfg + sta + RW1C + 命令 toggle 握手 + 寄存器奇偶保护, 全部 CDC 收编在内, mod 域 = axi_clk); `edc_site` (单站点引擎, 纯组合, MODE 在 GEN/CHK 间切换, 带注错); `edc_chk_req` (AW/W/AR 检查器, SIDE!=0 例化); `edc_chk_rsp` (B/R 检查器, SIDE!=1 例化); `edc_gen` (GEN 方向站点引擎)。
-- 配置面: mbus leaf (ce 单拍/零等待/par/rpar), 经 apb2mbus 桥 (见第 6 章) 从 APB3 访问; `addr[15:8]` = 实例号 IDX。
+- 配置面: mbus leaf (ce 单拍/零等待/par/rpar), 经 apb2mbus 桥 (见第 5 章) 从 APB3 访问; `addr[15:8]` = 实例号 IDX。
 
 ### 2.2 参数 (Parameters)
 
@@ -490,7 +489,7 @@ edc_top 的 parameter：`IDX`（默认 0，mbus 实例号）与 `NUM_CORE`（默
 | `axi_clk` | input | 1 | 被监视端口时钟（= regfile 的 mod_clk 域） |
 | `axi_rstn` | input | 1 | AXI 域引擎裸复位，异步低有效；经 `edc_core` 顶层 `u_axi_rst` 同步到 `axi_clk`，**只复位 CHK 站点引擎**（监视器重新对齐被监视域），不复位 regfile mod 域 |
 
-**复位方案 (FuSa 关键语义)**: 复位同步收编在 `edc_core` 顶层，双 `rst_sync` 为 `u_axi_rst` (`axi_rstn` → `axi_clk` → `axi_rstn_s`，给 CHK 站点引擎) 与 `u_mod_rst` (`mbus_rstn` → `axi_clk` → `mod_rstn_s`，给 regfile mod 域)，下层不再自行例化。AXI 域单独复位时 err/fault sticky 与 cfg 影子全部保留（故障已记录不能丢），sticky 须 CPU W1C 后才清；`mbus_rstn` 复位则 regfile 两域全清（req_t/ack_t 同归零，握手对齐）。`scan_mode` 在顶层旁路两路复位同步器。
+**复位方案 (FuSa 关键语义)**: 复位同步收编在 `edc_core` 顶层，双 `fusa_rst_sync` 为 `u_axi_rst` (`axi_rstn` → `axi_clk` → `axi_rstn_s`，给 CHK 站点引擎) 与 `u_mod_rst` (`mbus_rstn` → `axi_clk` → `mod_rstn_s`，给 regfile mod 域)，下层不再自行例化。AXI 域单独复位时 err/fault sticky 与 cfg 影子全部保留（故障已记录不能丢），sticky 须 CPU W1C 后才清；`mbus_rstn` 复位则 regfile 两域全清（req_t/ack_t 同归零，握手对齐）。`scan_mode` 在顶层旁路两路复位同步器。
 
 #### 2.3.3 edc_core — AXI4 五通道 tap（全输入，不驱动业务通路）
 
@@ -772,13 +771,13 @@ ia_bus_timeo_core 的全部 parameter：
 
 #### 3.4.1 总线访问机制
 
-- mbus leaf（协议同 apb2mbus 桥）：`ce` 单拍、`addr[15:8]`=实例号（须等于参数 IDX）、`addr[7:0]`=字节偏移；读数据组合返回、零等待；所有访问必须字对齐。
+- mbus leaf（协议同 apb2mbus 桥）：`ce` 单拍、`addr[15:8]`=实例号（须等于参数 IDX）、`addr[7:0]`=字节偏移；读数据组合返回、零等待；所有访问必须字对齐。**合法偏移只有 0x00–0x28 与 0xFC（ID）；0x2C–0xFB 整段为保留空洞**（读 0 / 写忽略 / 不发起 CDC 命令；2026-12-03 修复：`range_ok` 改比 `addr[7:2]`，此前 `addr[7:6]` 不参与译码、0x40/0x80/0xC0 起的偏移镜像到 0x00–0x28）。
 - **无 wait/error 通道**：非对齐/越界/写只读访问被静默忽略（SW bug，对应旧 APB pslverr 场景）；`par = ^{addr, wr, wdata}` 命令在途奇偶在**每次 ce 都检查**（与实例号译码无关），坏奇偶写被阻断（无任何副作用）、坏奇偶读门控为 0，并锁存 PERR_CMD（组 10，STA_PAR bit12）。
 - **写 key**：SCMCNTRL（0x10）要求 `wdata[7:4] = 4'b1010`（本地 key），且 ENA 码字必须合法（0xF/0x0），否则整个写被忽略（regfile + 监视器双重检查）；CFG_REGST（0x28）用 house key `wdata[3:0] = 4'b1010`（独立于 SCMCNTRL 的 key 位置），错 key 写静默丢弃。
 - **W1C**：SCMIAERR0STAT / SCMIAERR1STAT / SCMIAFUSTAT / SCMIAFUSRC / STA_PAR 为 W1C/R；W1C 恒有 CPU 优先于并发错误置位（TI TRM 3.2.2），源仍存活时下一拍重新置位。
 - **CDC 忙丢写**：mbus 零等待、写不阻塞；配置写经单飞 toggle 握手跨域（~3 aclk + ~2 mbus 拍），CFG_BUSY=1 期间到达的有效写被**丢弃**并置粘滞 WR_DROPPED（fail-visible）；依赖前一笔的写必须先轮询 SCMIAFUSTAT[4] CFG_BUSY=0。
 - **静息读值**：无故障时 STA_PAR（0x24）读回 0x2（bit1 反轨常为 1）。
-- 复位：core 顶层双 `rst_sync` = `u_axi_rst` (`axi_rstn` → `axi_clk`，给 mon) + `u_axi_reg_rst` (`mbus_rstn` → `axi_clk`，给 regfile axi 域)，下层不再自行例化；axi 域单独复位仅重启 mon，regfile 配置影子与 sticky 故障保留，sticky 由 W1C 清。`mbus_rstn` 为 regfile 两域的全局复位，两域同清以保持 CDC toggle 握手对齐。
+- 复位：core 顶层双 `fusa_rst_sync` = `u_axi_rst` (`axi_rstn` → `axi_clk`，给 mon) + `u_axi_reg_rst` (`mbus_rstn` → `axi_clk`，给 regfile axi 域)，下层不再自行例化；axi 域单独复位仅重启 mon，regfile 配置影子与 sticky 故障保留，sticky 由 W1C 清。`mbus_rstn` 为 regfile 两域的全局复位，两域同清以保持 CDC toggle 握手对齐。
 
 #### 3.4.2 寄存器总表（ia_bus_timeo_core）
 
@@ -797,7 +796,7 @@ ia_bus_timeo_core 的全部 parameter：
 | 0x20 | SCMIAFUSRC | W1C/R | 0x00000000 | [6:0] 完整性故障源（非零写同时清 FU_FAULT + FUSRC） |
 | 0x24 | STA_PAR | W1C/R | 0x00000002 | 寄存器奇偶状态（house standard）：[0] PAR_FAULT（寄存器面，在途事件不进电平，2026-11-16 三轨统一）/ [1] PAR_FAULT_N / [12:2] PERR（bit = 2+组号）；静息读 0x2 |
 | 0x28 | CFG_REGST | WO | — | 寄存器奇偶自检控制（house key [3:0]=1010）：[4] REG_SELFTEST + [11:8] REGSEL + [5] PAR_SELFTEST；读恒 0 |
-| 0xFC | ID | R | 0x4941_0002 | "IA" v1.3 单口两流版（house standard 殿后；v1 多主端口向量版=0x4941_0001）；仅 `addr[7:0]==8'hFC` 精确译码 |
+| 0xFC | ID | R | 0x4941_0002 | "IA" v1.3 单口两流版（house standard 殿后；v1 多主端口向量版=0x4941_0001）；仅 `addr[7:0]==8'hFC` 精确译码，0x2C–0xFB 整段为保留空洞、读 0（2026-12-03 起） |
 
 #### 3.4.3 位域详表
 
@@ -973,7 +972,7 @@ cmm (Clock Monitor Module) 是多通道时钟监视器 (SIL2 取向): 用两路�
 | refclk0 | input | 1 | 参考时钟 0 |
 | refclk1 | input | 1 | 参考时钟 1; clk_ref = cfg_refsel ? refclk1 : refclk0 为纯组合选择, REFSEL 准静态 (带 key 寄存器); 切换协议: 禁所有 EN → 写 REFSEL → TST_CLR → 重使能 |
 
-**复位方案 (规则 26)**: `rst_n`/`ref_rstn` 独立复位端口已删除；`cmm_top` 的 `u_ref_rst` 将 `mbus_rstn` 同步到所选 `clk_ref`，生成 `ref_rstn_s`，统一复位 core FSM 与 regfile clk_ref 域配置影子/sticky，下层不再自行例化 `rst_sync`；`scan_mode` 旁路此同步器。`mbus_rstn` 在 mbus 域裸用，是两域寄存器的全局复位；sticky 故障运行期按既有 W1C/TST_CLR 软件契约清除。
+**复位方案 (规则 26)**: `rst_n`/`ref_rstn` 独立复位端口已删除；`cmm_top` 的 `u_ref_rst` 将 `mbus_rstn` 同步到所选 `clk_ref`，生成 `ref_rstn_s`，统一复位 core FSM 与 regfile clk_ref 域配置影子/sticky，下层不再自行例化 `fusa_rst_sync`；`scan_mode` 旁路此同步器。`mbus_rstn` 在 mbus 域裸用，是两域寄存器的全局复位；sticky 故障运行期按既有 W1C/TST_CLR 软件契约清除。
 
 被测时钟:
 
@@ -1207,206 +1206,9 @@ CHi_LO / CHi_HI / CHi_DEAD (0x40+12·i 起, RW fwd, keyed):
 
 ---
 
-## 5. 5.esm — esm (错误信号聚合 / ESM 上报)
+## 5. 6.apb2mbus — apb2mbus (APB↔mbus 桥)
 
 ### 5.1 概述
-
-ESM (Error Signaling Module, TI RM57 风格重设计) 是全芯片错误聚合中枢: 收集 160 个硬件诊断通道的错误事件, 按严重度分三组, 产生三类响应 —— 低优先级中断 `esm_lo_irq`、高优先级中断 `esm_hi_irq` (NMI)、nERROR 引脚拉低 (送外部监控器如 TPS65381)。只聚合不判决: 通道→组映射集成时硬连线固定, 响应策略 G1 软件可配 / G2、G3 固定。
-
-分组语义 (RTL 头注释):
-
-- **G1 ×96**: 可配中断 (lo/hi) + 可配 nERROR 影响; 状态暖复位保持; 状态位置位与中断使能无关 (诊断可见性优先)。
-- **G2 ×32**: 固定 hi_irq + 固定 nERROR; 双份状态: SR2 (读 IOFFHR 命中自动清 / 暖复位清) + SSR2 影子 (仅 POR 清)。
-- **G3 ×32**: 仅固定 nERROR, 无中断 (保留给 CPU abort 类); 暖复位保持; gclk 域输入, 内部 CDC 进 vclk。
-- **nERROR**: LTC 16-bit 倒计数低电平定时 (新失败事件重触发), ESMEKR 0/5/A 键控制释放与 error-forcing。
-- **中断向量** IOFFHR/IOFFLR: 返回当前最高优先级 pending 通道号; 优先级 G2 > G1, 组内 ch0 最高。
-
-总线接口: 简单同步寄存器接口 (reg_wr/reg_rd/reg_addr[7:0]/reg_wdata/reg_rdata); 特权写保护由总线侧保证, 本模块只看 wr/rd (对应 TI 的 R/WP 属性在集成层实现)。
-
-顶层文件 `5.esm/rtl/esm_core.v`, 模块名 `esm_core` (Verilog-2005)。
-
-### 5.2 参数 (Parameters)
-
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| N_G1 | 96 | G1 通道数; 96/32/32 为固定比例, 参数化留给裁剪; 内部固定按 bank1=ch0..31 / bank4=ch32..63 / bank7=ch64..95 三 bank 切分 |
-| N_G2 | 32 | G2 通道数 |
-| N_G3 | 32 | G3 通道数 |
-| LTC_FIXED_L14 | 14'h3FFF | LTCPR 低 14 位硬线值 (TI: LTCPR 低 14 位硬线 3FFF; 低电平时间可配档位极少, 防软件误配超短时间) |
-
-### 5.3 IO 接口 (Ports)
-
-时钟/复位:
-
-| 端口 | 方向 | 位宽 | 说明 |
-|------|------|------|------|
-| vclk | input | 1 | 外设时钟: 寄存器接口 + LTC 计数 + 输出 |
-| gclk | input | 1 | CPU 时钟: G3 (CPU 域) 错误输入采样 |
-| nPORRST | input | 1 | 冷复位 (低有效): 清全部寄存器 + nERROR 高阻 |
-| nRST | input | 1 | 暖复位 (低有效, 数字逻辑复位): ESM 状态选择性保持 (见 5.4 复位矩阵) |
-
-错误输入 (事件脉冲, 至少 1 个源时钟周期宽):
-
-| 端口 | 方向 | 位宽 | 说明 |
-|------|------|------|------|
-| err_g1 | input | N_G1 | G1 错误事件 (vclk 域) |
-| err_g2 | input | N_G2 | G2 错误事件 (vclk 域) |
-| err_g3 | input | N_G3 | G3 错误事件 (gclk 域, CPU abort 类); 内部 CDC: 每通道源域 toggle + vclk 域 3FF 同步 + 边沿检测出单拍脉冲 |
-
-寄存器接口:
-
-| 端口 | 方向 | 位宽 | 说明 |
-|------|------|------|------|
-| reg_wr | input | 1 | 写选通 |
-| reg_rd | input | 1 | 读选通 |
-| reg_addr | input | 8 | 字节偏移 |
-| reg_wdata | input | 32 | 写数据 |
-| reg_rdata | output | 32 | 读数据 (组合; 未定义地址读 0) |
-
-中断输出 (→ 中断控制器/VIM):
-
-| 端口 | 方向 | 位宽 | 说明 |
-|------|------|------|------|
-| esm_lo_irq | output | 1 | 低优先级中断: G1 中"置位 & 使能 & 级别=lo"的 OR |
-| esm_hi_irq | output | 1 | 高优先级中断: G2 置位 (固定) 或 G1"置位 & 使能 & 级别=hi" 的 OR |
-
-nERROR 引脚:
-
-| 端口 | 方向 | 位宽 | 说明 |
-|------|------|------|------|
-| nerror_out | output | 1 | 至 pad; 0 = active (故障) |
-| nerror_oe | output | 1 | pad 输出使能; nPORRST 期间 = 0 (高阻) |
-| nerror_in | input | 1 | pad 回读 → ESMEPSR 采样 (pad 级故障也可被软件发现) |
-
-### 5.4 寄存器 (Register Map)
-
-esm_core 有编程寄存器面: 8-bit 字节偏移, TI RM57 布局 (TI 芯片基址 0xFFFF_F500; 本重设计基址由集成分配, 模块只见 reg_addr[7:0])。寄存器名沿用 TI TRM 命名。
-
-**访问规则**
-
-- **Set/Clear 镜像对**: 同一组触发器的两个写窗口 —— 写 SET.x=1 置位, 写 CLR.x=1 清零, 写 0 无操作, 两个地址读回同值。适用于: nERROR 影响对 (EEPAPR1/DEPAPR1, IEPSR4/IEPCR4, IEPSR7/IEPCR7)、中断使能对 (IESRn/IECRn)、中断级别对 (ILSRn/ILCRn)。
-- **状态寄存器 W1C**: 写 1 清, 写 0 无操作; **置位优先于 W1C** (同拍冲突时错误不丢, W1C 落空, 下一拍状态位仍在)。
-- **SR2 清除源优先级**: 暖复位 > 置位 > 读 IOFFHR 命中清 > W1C。
-- **特权写**由总线侧保证; 模块内不做特权门控。
-
-**寄存器总表**
-
-| 偏移 | 寄存器 | 访问 | 复位值 | 说明 |
-|------|--------|------|--------|------|
-| 0x00 | ESMEEPAPR1 | RW (镜像对 set) | 0 | G1 ch0-31 nERROR 影响置位 |
-| 0x04 | ESMDEPAPR1 | RW (镜像对 clr) | 0 | G1 ch0-31 nERROR 影响清除 |
-| 0x08 | ESMIESR1 | RW (镜像对 set) | 0 | G1 ch0-31 中断使能置位 |
-| 0x0C | ESMIECR1 | RW (镜像对 clr) | 0 | G1 ch0-31 中断使能清除 |
-| 0x10 | ESMILSR1 | RW (镜像对 set) | 0 | G1 ch0-31 中断级别置位 |
-| 0x14 | ESMILCR1 | RW (镜像对 clr) | 0 | G1 ch0-31 中断级别清除 |
-| 0x18 | ESMSR1 | R/W1C | 0 | G1 ch0-31 状态; 暖复位保持 |
-| 0x1C | ESMSR2 | R/W1C | 0 | G2 ch0-31 状态; 暖复位清 + 读 IOFFHR 命中自清 |
-| 0x20 | ESMSR3 | R/W1C | 0 | G3 ch0-31 状态; 暖复位保持 |
-| 0x24 | ESMEPSR | RO | bit0=1 | nERROR pad 回读 |
-| 0x28 | ESMIOFFHR | RO | 0 | 高优先级中断向量; 读副作用清 SR2 命中通道 |
-| 0x2C | ESMIOFFLR | RO | 0 | 低优先级中断向量 (仅 G1 编码段) |
-| 0x30 | ESMLTCR | RO | 0x3FFF | LTC 当前值 |
-| 0x34 | ESMLTCPR | RW | 读 0x3FFF | LTC 预装; 仅 [15:14] 可写, [13:0] 硬线 LTC_FIXED_L14 |
-| 0x38 | ESMEKR | RW | 0 | Error Key, 0/5/A 语义 |
-| 0x3C | ESMSSR2 | R/W1C | 0 | G2 影子状态; 与 SR2 同源置位; 暖复位保持 (仅 POR 经复位清) |
-| 0x40 | ESMIEPSR4 | RW (镜像对 set) | 0 | G1 ch32-63 nERROR 影响置位 |
-| 0x44 | ESMIEPCR4 | RW (镜像对 clr) | 0 | G1 ch32-63 nERROR 影响清除 |
-| 0x48 | ESMIESR4 | RW (镜像对 set) | 0 | G1 ch32-63 中断使能置位 |
-| 0x4C | ESMIECR4 | RW (镜像对 clr) | 0 | G1 ch32-63 中断使能清除 |
-| 0x50 | ESMILSR4 | RW (镜像对 set) | 0 | G1 ch32-63 中断级别置位 |
-| 0x54 | ESMILCR4 | RW (镜像对 clr) | 0 | G1 ch32-63 中断级别清除 |
-| 0x58 | ESMSR4 | R/W1C | 0 | G1 ch32-63 状态; 暖复位保持 |
-| 0x80 | ESMIEPSR7 | RW (镜像对 set) | 0 | G1 ch64-95 nERROR 影响置位 |
-| 0x84 | ESMIEPCR7 | RW (镜像对 clr) | 0 | G1 ch64-95 nERROR 影响清除 |
-| 0x88 | ESMIESR7 | RW (镜像对 set) | 0 | G1 ch64-95 中断使能置位 |
-| 0x8C | ESMIECR7 | RW (镜像对 clr) | 0 | G1 ch64-95 中断使能清除 |
-| 0x90 | ESMILSR7 | RW (镜像对 set) | 0 | G1 ch64-95 中断级别置位 |
-| 0x94 | ESMILCR7 | RW (镜像对 clr) | 0 | G1 ch64-95 中断级别清除 |
-| 0x98 | ESMSR7 | R/W1C | 0 | G1 ch64-95 状态; 暖复位保持 |
-| 0x5C..0x7F 等未列地址 | — | — | — | 未定义窗口: 读 0, 写无效 |
-
-**逐寄存器位域**
-
-影响/使能/级别镜像对 (EEPAPR1/DEPAPR1, IEPSR4/IEPCR4, IEPSR7/IEPCR7, IESRn/IECRn, ILSRn/ILCRn):
-
-| 位 | 说明 |
-|----|------|
-| 31:0 | 每 bit 对应本 bank 一路 G1 通道: 影响寄存器 1 = 该通道置位参与拉低 nERROR; 使能寄存器 1 = 参与中断; 级别寄存器 1 = hi 线 / 0 = lo 线。写 SET 地址置位, 写 CLR 地址清零, 写 0 无操作, 两地址读回同值 |
-
-ESMSR1 / ESMSR2 / ESMSR3 / ESMSR4 / ESMSR7 / ESMSSR2:
-
-| 位 | 说明 |
-|----|------|
-| 31:0 | 每 bit 对应一路通道的粘滞状态; 事件脉冲置位 (置位优先), W1C 清除; SR2 另有暖复位清与读 IOFFHR 命中清; SSR2 与 SR2 同源置位但暖复位保持 |
-
-ESMEPSR (0x24, RO):
-
-| 位 | 字段 | 说明 |
-|----|------|------|
-| 0 | EPSR | nerror_in pad 回读 (POR 后 = 1, 暖复位不变); 读的是 pad 而非内部 nerror_out |
-| 31:1 | — | 读 0 |
-
-ESMIOFFHR (0x28, RO) / ESMIOFFLR (0x2C, RO):
-
-| 位 | 字段 | 说明 |
-|----|------|------|
-| 7:0 | 向量 | 0x00 = 无 pending; 0x01..0x20 = G1 ch0..31; 0x21..0x40 = G2 ch0..31; 0x41..0x60 = G1 ch32..63; 0x81..0xA0 = G1 ch64..95; 其余保留。优先级 G2 > G1 bank1 > G1 bank4 > G1 bank7, 组内 ch0 最高。IOFFLR 仅含 G1 编码段 (G2 固定走高线) |
-| 31:8 | — | 读 0 |
-
-读副作用: 读 IOFFHR 命中 G2 向量 (0x21..0x40) 时清除 SR2 对应位 (SSR2/其他状态寄存器不清), 向量自动推进到下一个 pending; 读 IOFFHR/LR 均不清 SR1/4/7/SSR2。RTL 实现注: 读脉冲把当前最高优先级向量捕获进 ioffh_r/ioffl_r, SR2 清除在捕获后一拍执行; 读数据为该寄存器值 (即读访问后一拍生效)。design.md 描述为"组合返回当前最高", 以 RTL 的寄存实现为准。
-
-ESMLTCR (0x30, RO):
-
-| 位 | 字段 | 说明 |
-|----|------|------|
-| 15:0 | LTC | 低电平倒计数当前值, 复位 0x3FFF; 低电平时间 t_low = T_vclk × (LTCP + 1) |
-
-ESMLTCPR (0x34, RW):
-
-| 位 | 字段 | 说明 |
-|----|------|------|
-| 15:14 | LTCP_HI | 预装值高 2 位, 可写 (复位 0) |
-| 13:0 | — | 硬线 = LTC_FIXED_L14 (默认 14'h3FFF), 只读; 读回 = {ltcp[15:14], 14'h3FFF} |
-
-ESMEKR (0x38, RW):
-
-| 写值 [3:0] | 行为 |
-|------|------|
-| 0x0 | 正常模式 (默认); force 模式下写 0 退出 force |
-| 0x5 | 请求释放 (一次性): LTC 计满且无 active 条件后 nERROR 回高, EKEY 自动回 0 |
-| 0xA | 进 error-forcing: nERROR 立即拉低 (不受 LTC), 用于测外部链路; **前置条件 ESMEPSR==1** (当前无失败), 否则命令被忽略 |
-| 其他 | 按正常模式处理 |
-
-**行为要点** (nERROR / LTC, 据 RTL 与 spec §5.3):
-
-- 拉低条件 pin_cond = (G1 置位 & 影响使能) | 任一 G2 置位 | 任一 G3 置位; force_mode 直接拉低。
-- LTC 重触发: 任一"本拍新置位"事件重装 LTC = LTCP 并重新倒计时 (低电平期间再次失败重启计时窗); force 期间 LTC 停计。
-- 释放: 须先写 ESMEKR=5 请求; LTC 计到 0 且无 pin_cond → nERROR 回高, EKEY 自动回 0; 无释放请求则保持低直到 POR; LTC 计满前即使条件消失也不释放。
-- force 期间真实失败仍锁存; 退出 force 后若仍有 pending, LTC 重新激活补满一个低电平窗。
-
-**复位行为矩阵** (spec §5.5 / TRM 16.2.1):
-
-| 资源 | nPORRST (冷) | nRST (暖) |
-|------|------|------|
-| 全部配置寄存器 (镜像对) | 0 | 保持 |
-| ESMSR1/4/7 | 0 | **保持** (若中断使能, 复位释放即触发 ISR) |
-| ESMSR2 | 0 | **清除** |
-| ESMSSR2 | 0 | 保持 |
-| ESMSR3 | 0 | 保持 |
-| ESMEPSR | 1 | 保持 |
-| nERROR 引脚 | 高阻 (oe=0) | 保持当前电平 |
-
-### 5.5 信息来源
-
-- `5.esm/rtl/esm_core.v` — 模块参数、端口、寄存器译码与全部行为实现 (头注释 + RTL)
-- `5.esm/doc/design.md` — 微架构说明与实现决定 (置位优先、镜像对、SR2 清除优先级、LTC 重触发、force 前置、EKEY 自回 0、暖复位选择性保持、向量读副作用)
-- `5.esm/doc/esm-rtl-design-spec.md` — TI RM57 TRM SPNU562A CH16 提取的规格: 功能定位、寄存器映射、键语义、复位矩阵、向量编码、陷阱清单
-
----
-
-## 6. 6.apb2mbus — apb2mbus (APB↔mbus 桥)
-
-### 6.1 概述
 
 APB3 从端 (apb_clk) 到 mbus 主端 (mbus_clk = 24 MHz) 的 CDC 桥: CPU 侧 APB 读写经本桥跨域转发到 mbus 叶端 (叶端全部零等待: 组合读/单拍写), 读数据原路锁存返回。数据通路采用 MCP 直采 (addr/wdata/wr/par 直采 APB 域请求保持寄存器的静态电平, 不加同步 FF), 仅两个单 bit 控制 toggle (req_flag/ack_flag) 例化标准 sync 单元 (sync_2dff + sync_dff) 做同步; 直采安全性由 MCP 三不变量保证 (最多一笔在途 / ce 距 req 翻转 ≥3 个 mbus 拍 / rdat_cap 静止 ≥2 个 apb 拍才被采)。
 
@@ -1414,7 +1216,7 @@ drain 语义: hang 看门狗超时后被延误的 ack 可能迟到, 迟到 toggl
 
 总线接口: APB3 从端 ×1 (apb_clk 域) + mbus 主端 ×1 (mbus_clk 域, 地址 16b: [15:8]=实例号 / [7:0]=偏移, 数据 32b) + 双轨 hang/rpar 故障粘滞输出 (apb_clk 域, 电平双轨, 送 fchm) + 0xFF 本地诊断寄存器面 (apb_clk 域, 2026-11-10 增)。FuSa 机制: 命令在途偶校验 par (req_fire 同沿锁存, 叶端重组比对, 失配 = 在途 1bit 损坏) + APB 域 hang 看门狗 (计数器双轨 + 双比较 OR 触发, fail-visible) + 事件粘滞面 (hang/rpar 检出后置 sticky 电平双轨, W1C 清, 带注错)。
 
-### 6.2 参数 (Parameters)
+### 5.2 参数 (Parameters)
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
@@ -1423,7 +1225,7 @@ drain 语义: hang 看门狗超时后被延误的 ack 可能迟到, 迟到 toggl
 
 注: RTL 文件头明确不设 AW/DW 参数 (mbus 协议定宽: 地址 16b / 数据 32b, 参数化只会允许破坏译码的非法配置); doc §3.4 参数表残留 AW=16 / DW=32 两行, 以 RTL 为准。
 
-### 6.3 IO 接口 (Ports)
+### 5.3 IO 接口 (Ports)
 
 时钟/复位:
 
@@ -1468,9 +1270,9 @@ FuSa/故障输出 (apb_clk 域, **粘滞电平双轨, 送 fchm**; 2026-11-10 由
 | rpar_flt | out | 1 | 读回程奇偶错粘滞 (读命令完成拍, 随 pslverr; W1C 清) |
 | rpar_flt_n | out | 1 | rpar_flt 双轨反相 (独立寄存, fchm 侧校验) |
 
-注: fchm (7.l1_fchm) 输入契约为电平; esm_core 直接输入仍是事件脉冲契约 (≥1 拍), fchm 转发 ESM 时 level→pulse 转换在 fchm 侧做。粘滞清除前的多笔事件合并 (无 per-event 边沿), 每笔 hang 本就伴随总线 SLVERR, SW 有逐笔证据。
+注: rpar_evt 等事件以粘滞电平 + 双轨送下游 fchm (fchm 本身不在本仓, 仅为集成侧消费者)。粘滞清除前的多笔事件合并 (无 per-event 边沿), 每笔 hang 本就伴随总线 SLVERR, SW 有逐笔证据。
 
-### 6.4 寄存器 (Register Map)
+### 5.4 寄存器 (Register Map)
 
 桥本地诊断面 (2026-11-10 增, 从越界空间雕出): `paddr[15:8]==0xFF` 命中, 不发起 mbus 传输, 零等待 pready, **不受 drain 屏蔽** (mbus 半死诊断期间可读); 未映射本地偏移 (0x0C 及以上字偏移) pready+pslverr。全部 apb_clk 域, 零 CDC。
 
@@ -1486,7 +1288,7 @@ SW 诊断序列示例: 写 CFG_INJ=0x1A (key+HANG_INJ) → hang_flt 抬起 → �
 
 对 SW 可见的行为边界: 越界实例访问 (NP ≤ paddr[15:8] < 0xFF) 不发起 mbus 传输, 立即 pready + pslverr; hang 超时 (ack 未在 HANG_TO 个 apb_clk 内返回) 当拍强制完成该笔 (pready=1, pslverr=1) 并置 hang 粘滞; drain 期间新访问立即快速 SLVERR (本地 0xFF 面除外)。超时 = 完成状态未知 (与 PCIe completion timeout 语义一致), SW 恢复流程: 收 SLVERR 后对目标寄存器重新读写确认。
 
-### 6.5 信息来源
+### 5.5 信息来源
 
 - RTL: `6.apb2mbus/rtl/apb2mbus.sv` (参数/端口/机制以文件头注释与端口声明为准)
 - 设计文档: `6.apb2mbus/doc/apb2mbus_design.md`
@@ -1494,28 +1296,28 @@ SW 诊断序列示例: 写 CFG_INJ=0x1A (key+HANG_INJ) → hang_flt 抬起 → �
 
 ---
 
-## 7. 8.reset_checker — reset_checker (复位完整性检查)
+## 6. 8.reset_checker — reset_checker (复位完整性检查)
 
-### 7.1 概述
+### 6.1 概述
 
 POR 复位双轨 (duplicated-rail) 检查器: 复位经差分对分发, 接收端恢复出同极性 (低有效) 的两个逻辑副本 reset_p / reset_m (双低 = 复位有效, 双高 = 释放, 正常时恒相等); 检查器监视两副本一致性, p != m 即分歧 (单根轨断/短路/卡死/翻转 → 部分电路看到的复位与其它部分不同, 危险)。分歧须持续超过滤波窗口 (32 个采样拍 + pair 2FF 释放) 才置位告警 esm_err, 短于窗口的毛刺 (轨间偏斜/亚稳态窗口/单拍毛刺) 被静默滤除且不累积 (恢复一致即异步清零去抖)。
 
-结构 (reset_checker_top): mbus 叶端 regfile (ce/wr/addr/wdata/par, 协议同 apb2mbus; 每个 SW 可见寄存器均为 reg_wrap: 存储 + 偶校验 + 自检注入 + 反相冗余 sticky) + 检查引擎 reset_checker_core (rst_sync per rail → pair XOR → 32 拍滤波计数 → 双轨计数器 → err/事件粘滞)。单时钟域: 引擎与 regfile 同跑 mbus_clk (安全岛常开时钟, 其活性由 CMM 层负责), 无 CDC 握手。
+结构 (reset_checker_top): mbus 叶端 regfile (ce/wr/addr/wdata/par, 协议同 apb2mbus; 每个 SW 可见寄存器均为 reg_wrap: 存储 + 偶校验 + 自检注入 + 反相冗余 sticky) + 检查引擎 reset_checker_core (fusa_rst_sync per rail → pair XOR → 32 拍滤波计数 → 双轨计数器 → err/事件粘滞)。单时钟域: 引擎与 regfile 同跑 mbus_clk (安全岛常开时钟, 其活性由 CMM 层负责), 无 CDC 握手。
 
-复位域三层 (doc §1): 轨同步 FF 复位取轨自身 (监控器不随 mbus_rstn 静默, fail-visible); 计数器与 counter-expire 后的 err 寄存器异步复位 = 原始异或 rstn_pair 经一级 rst_sync 释放 (两轨一致即时异步清零, 分歧经 2FF 释放, 计数域复位释放时钟对齐); 事件粘滞 (EV) 在 mbus_rstn 域。esm_err 为活式输出 (恢复一致自动清 0), SW 取证记录由 EV 粘滞承担 (W1C)。
+复位域三层 (doc §1): 轨同步 FF 复位取轨自身 (监控器不随 mbus_rstn 静默, fail-visible); 计数器与 counter-expire 后的 err 寄存器异步复位 = 原始异或 rstn_pair 经一级 fusa_rst_sync 释放 (两轨一致即时异步清零, 分歧经 2FF 释放, 计数域复位释放时钟对齐); 事件粘滞 (EV) 在 mbus_rstn 域。esm_err 为活式输出 (恢复一致自动清 0), SW 取证记录由 EV 粘滞承担 (W1C)。
 
 边界语义 (doc §1, 自释放态轨下落建立分歧、持续 N 拍): ≤32 拍静默滤除; 恰 33 拍计满但被恢复一致的异步清除淹没 (引脚/EV 均无变化); 恰 34 拍 EV 锁存取证但 err 引脚仅亚周期窄尖; ≥35 拍才在引脚可见 (最小可见触发)。
 
-### 7.2 参数 (Parameters)
+### 6.2 参数 (Parameters)
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
 | WKEY | 4'h5 | keyed 寄存器 (CTRL) 键值, 写在 wdata[31:28] |
 | IDX | 0 | mbus 实例号 (addr[15:8] 译码选中) |
 
-内部常量 (不导出为例化参数, 仅供参考): CTRL_RST = 4'b0001 (MODE=NORMAL, fail-safe, 由顶层固定传入 regfile); SAT_VAL = 5'h1F (计数全 1 饱和值, 滤波窗口 = 32 采样拍, 规格固定); rst_sync 例化单元 SYNC_LVL_NUM = 2 (一级亚稳吸收 + 一级解析), DEF_VAL = 1'b0 (低有效复位, 三处例化同值)。
+内部常量 (不导出为例化参数, 仅供参考): CTRL_RST = 4'b0001 (MODE=NORMAL, fail-safe, 由顶层固定传入 regfile); SAT_VAL = 5'h1F (计数全 1 饱和值, 滤波窗口 = 32 采样拍, 规格固定); fusa_rst_sync 例化单元固定 2 级 (一级亚稳吸收 + 一级解析), 复位期间输出 0 (低有效复位, 释放后为 1), 三处例化同构 (单元无参数)。
 
-### 7.3 IO 接口 (Ports)
+### 6.3 IO 接口 (Ports)
 
 时钟/复位:
 
@@ -1547,7 +1349,7 @@ DFT:
 
 | 端口 | 方向 | 位宽 | 说明 |
 |------|------|------|------|
-| scan_mode | in | 1 | 1 = 监控器收拢到单一控制点 reset_p: rst_sync 单元输出 mux 选原始轨, m 副本强制随 p (分歧恒 0, 输出静默), pair XOR 重定义为 reset_p (viol 域复位主输入直接可控, 不经 2FF); 同步 FF 照常挂链; scan 下监控功能无定义 |
+| scan_mode | in | 1 | 1 = 监控器收拢到单一控制点 reset_p: fusa_rst_sync 单元输出 mux 选原始轨, m 副本强制随 p (分歧恒 0, 输出静默), pair XOR 重定义为 reset_p (viol 域复位主输入直接可控, 不经 2FF); 同步 FF 照常挂链; scan 下监控功能无定义 |
 
 安全/功能输出:
 
@@ -1557,9 +1359,9 @@ DFT:
 | esm_err_n | out | 1 | esm_err 反相轨 (house 双轨惯例) |
 | reg_par_fault | out | 1 | 寄存器奇偶/完整性事件 (wrap flt ∨ PERR_CMD ∨ PAR_SELFTEST 锁存); REG_PROT 为写保护协议事件, 不上此轨 |
 | reg_par_fault_n | out | 1 | reg_par_fault 反相轨 |
-| rst_sync | out | 1 | p 轨经 rst_sync (异步断言 / 2FF 释放, FF 复位取轨自身) 的输出, 即标准复位入口单元, 释放沿 recovery-clean, 下游复位入口直接使用; 监控滤波只作用于告警判定, 不在该路径上 |
+| rst_sync | out | 1 | p 轨经 fusa_rst_sync (异步断言 / 2FF 释放, FF 复位取轨自身) 的输出, 即标准复位入口单元, 释放沿 recovery-clean, 下游复位入口直接使用; 监控滤波只作用于告警判定, 不在该路径上 |
 
-### 7.4 寄存器 (Register Map)
+### 6.4 寄存器 (Register Map)
 
 总表 (字节偏移; addr[15:8]=IDX 实例号, addr[7:0]=字节偏移):
 
@@ -1632,7 +1434,7 @@ CFG_REGST (0x14, WO+key, 读恒 0):
 
 注: 本节 STA_PAR / CFG_REGST 位域按 RTL (reset_checker_regfile.sv) 转录; doc §5.7/§5.8 位号 (PERR_CMD 在 [16]、PAR_SELFTEST 在 [17]、REG_PROT 在 [18]; REGST [4:0]TGT/[8]INJ/[9]PASS) 与 doc §5.9 自检流程所用位号均与 RTL 不符, 以 RTL 为准 (RTL: PERR 在 [5:2]、REG_PROT 在 [6]; CFG_REGST [3:0]key/[4]REG_SELFTEST/[5]PAR_SELFTEST/[11:8]REGSEL; 注入目标组 0..3 含 CMD, >3 忽略)。
 
-### 7.5 信息来源
+### 6.5 信息来源
 
 - RTL: `8.reset_checker/rtl/reset_checker_top.sv` (参数/端口/顶层结构), `8.reset_checker/rtl/reset_checker_regfile.sv` (寄存器面/位域/键控/W1C), `8.reset_checker/rtl/reset_checker_core.sv` (引擎头注释: 复位域/滤波/DFT)
 - 设计文档: `8.reset_checker/doc/design.md`
@@ -1640,9 +1442,9 @@ CFG_REGST (0x14, WO+key, 读恒 0):
 
 ---
 
-## 8. 9.int_prot — int_prot (中断路径保护)
+## 7. 9.int_prot — int_prot (中断路径保护)
 
-### 8.1 概述
+### 7.1 概述
 
 int_prot 监视 NUM_INT 对互补中断信号 (spi[i] / spi_chk[i]) 的一致性, 由 Horizon 参考设计 `int_prot.v` 转换而来, 检测协议与原设计逐 bit 一致 (阈值/超时公式/复位空闲电平均不变), FuSa 加固只做加法。
 
@@ -1652,7 +1454,7 @@ int_prot 监视 NUM_INT 对互补中断信号 (spi[i] / spi_chk[i]) 的一致性
 
 顶层文件与模块: `9.int_prot/rtl/int_prot_top.sv`, 模块名 `int_prot_top`。单时钟域: 监视器 (int_prot_core) 与寄存器文件 (int_prot_regfile) 共 clk/rstn (mbus 域); 被监视信号 spi/spi_chk 为异步输入, 由 int_prot_core 内部按 SYNC_MODE 逐通道同步 (sync_2dff 单元例化)。
 
-### 8.2 参数 (Parameters)
+### 7.2 参数 (Parameters)
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -1665,7 +1467,7 @@ int_prot 监视 NUM_INT 对互补中断信号 (spi[i] / spi_chk[i]) 的一致性
 | FUSA_STA_INT_TIMEOUT | 16 | diff_cnt 超时阈值 (比较点 TIMEOUT-1); **必须为 2 的幂** |
 | POSEDGE_DETECT_ONLY | 1'b1 | 1 = 只测上升沿 (spi)/下降沿 (chk) 配对; 0 = 全沿模式 |
 
-### 8.3 IO 接口 (Ports)
+### 7.3 IO 接口 (Ports)
 
 时钟/复位:
 
@@ -1712,7 +1514,7 @@ FuSa/ESM 输出 (双轨, 2026-11-13 三轨统一):
 
 双轨互补校验由 ESM 侧负责 (本 IP 只输出互补轨, 不自带校验)。
 
-### 8.4 寄存器 (Register Map)
+### 7.4 寄存器 (Register Map)
 
 **总线访问机制:**
 
@@ -1803,7 +1605,7 @@ FuSa/ESM 输出 (双轨, 2026-11-13 三轨统一):
 
 **ID (0xFC):** RO, `32'h5AFE_1000 | IDX` (IDX 取低 8 位)。
 
-### 8.5 信息来源
+### 7.5 信息来源
 
 - `9.int_prot/rtl/int_prot_top.sv` (顶层参数/端口/集成结构)
 - `9.int_prot/rtl/int_prot_regfile.sv` 文件头注释与实现 (寄存器地图/4bit 编码/PERR 组号/读出面)
@@ -1812,9 +1614,9 @@ FuSa/ESM 输出 (双轨, 2026-11-13 三轨统一):
 
 ---
 
-## 9. 10.dup_ctrl — dup_ctrl (DCLS 双核锁步比较控制)
+## 8. 10.dup_ctrl — dup_ctrl (DCLS 双核锁步比较控制)
 
-### 9.1 概述
+### 8.1 概述
 
 dup_ctrl 是 DCLS (双核锁步) 生成物 (dcls_auto.py 产出的 test_dcls.v 一类顶层) 与 mbus/ESM 之间的控制面, 补生成物的两个交付缺口: (1) `err_fusadcls_<mod>` 是比较器 err 的打拍电平、失配消失即回 0 (非 sticky) —— 本模块在 **dup 模块时钟 (mod_clk) 域**用粘滞捕获 wrap 逐功能拍**捕获粘滞**, 状态像同步回 mbus 寄存器面 (STA_ERR), 由软件 W1C 清除 (W1C 经命令握手跨域执行); (2) `dcls_fault_injection[1:0]` 是裸端口, 本模块提供 CFG_FI (模式) + CFG_INJ_EN (4bit 编码 + 写 key 双保险) 的寄存器化 FI 控制, 影子落 mod 域后组合直出。
 
@@ -1830,14 +1632,14 @@ dup_ctrl 是 DCLS (双核锁步) 生成物 (dcls_auto.py 产出的 test_dcls.v �
 
 **SW 契约 (v3)**: (a) 一切配置/W1C 写经握手跨域, **依赖性写前 poll STA_CDC[0] CFG_BUSY 到 0** (或按跨域往返 ~2×STAGES+2 拍两域间隔开); (b) mod_clk 停摆期间一切写被丢弃且 busy=1 可见 (隐性约束显性化); (c) 跨域生效以 poll 读到为准; (d) W1C 置位优先, 源在线清不掉, 撤源后写一次即可。`icg_mode` 不入寄存器, 由集成者接 DFT 信号或 tie 0。
 
-### 9.2 参数 (Parameters)
+### 8.2 参数 (Parameters)
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | IDX | 0 | mbus 实例号, 与 addr[15:8] 匹配 |
 | ERR_SYNC_STAGE | 3 | 全部 CDC 同步链级数 (req/ack/err 像/影子 flt 回程统一): 2 或 3 |
 
-### 9.3 IO 接口 (Ports)
+### 8.3 IO 接口 (Ports)
 
 时钟/复位:
 
@@ -1848,7 +1650,7 @@ dup_ctrl 是 DCLS (双核锁步) 生成物 (dcls_auto.py 产出的 test_dcls.v �
 | mod_clk | input | 1 | dup wrapper 比较时钟 (DCLS 主时钟), err 捕获/命令生效域 |
 | scan_mode | input | 1 | DFT: 旁路顶层 `u_mod_rst` 复位同步器 |
 
-**复位方案 (规则 26)**: top 的 `u_mod_rst` 将 `rstn`（即 mbus 域复位）同步到 `mod_clk`，生成 `mod_rstn_s`，统一复位 regfile mod 域配置影子与 err sticky；下层不再自行例化 `rst_sync`。sticky 正常由 W1C 清除，`rstn` 全局复位时两域同清、CDC 握手对齐。
+**复位方案 (规则 26)**: top 的 `u_mod_rst` 将 `rstn`（即 mbus 域复位）同步到 `mod_clk`，生成 `mod_rstn_s`，统一复位 regfile mod 域配置影子与 err sticky；下层不再自行例化 `fusa_rst_sync`。sticky 正常由 W1C 清除，`rstn` 全局复位时两域同清、CDC 握手对齐。
 
 总线 (mbus):
 
@@ -1882,11 +1684,11 @@ FuSa/ESM 输出 (双轨):
 
 双轨互补校验由 ESM 侧负责 (本 IP 只输出互补轨)。
 
-### 9.4 寄存器 (Register Map)
+### 8.4 寄存器 (Register Map)
 
 **总线访问机制:**
 
-- mbus 单拍协议: ce 单拍有效, rdata 组合读出零等待; `addr[15:8]` = 实例号 IDX, `addr[7:0]` = 偏移。错实例访问与未映射地址读写均静默 (读回 0)。
+- mbus 单拍协议: ce 单拍有效, rdata 组合读出零等待; `addr[15:8]` = 实例号 IDX, `addr[7:0]` = 偏移。错实例访问与未映射地址读写均静默 (读回 0)。**合法偏移只有 0x00–0x20 与 0xFC (ID); 0x24–0xFB 整段为保留空洞** (读 0 / 写忽略 / 不发起 CDC 命令; 2026-12-03 修复: `range_ok` 改比 `addr[7:2]`, 此前 `addr[7:6]` 不参与译码、0x40/0x80/0xC0 起的偏移镜像到 0x00–0x20)。
 - **一次合法写两域同施**: mbus image 当拍落地, mod 影子经握手 (~2×STAGES+2 拍两域); 忙时到达的合法写被**丢弃** (WR_DROPPED 置位, 两域都不动)。
 - 命令在途奇偶 (PERR6): ce 拍用 {addr, wr, wdata} 重组比对 par, 失配 = APB→mbus 通路在途 1bit 损坏。fail-safe: **坏命令写不落任何寄存器 (含不翻 req_t)** + **读 rdata 驱 0** + PERR6 粘滞 (W=1 wrap, W1C 即重写重算)。全实例检查不 gate sel。
 - 写 key (WKEY): CFG_INJ_EN 写必须带 `wdata[7:4] = 4'b1010`, CFG_REGST 写必须带 `wdata[3:0] = 4'b1010`, 否则整写忽略; **mbus image 与 mod 影子各自复检 key/码字 (双门)** —— 在途被扰的非法值进不了影子 (PERR5 已在 mbus 报)。
@@ -1986,7 +1788,7 @@ FuSa/ESM 输出 (双轨):
 
 **ID (0xFC):** RO, `32'h5AFE_2002 | IDX` (IDX 取低 8 位; v3 双域 regfile 改版标识)。
 
-### 9.5 信息来源
+### 8.5 信息来源
 
 - `10.dup_ctrl/rtl/dup_ctrl_top.sv` (端口壳: 参数/端口透传)
 - `10.dup_ctrl/rtl/dup_ctrl_regfile.sv` 文件头注释与实现 (双域架构/寄存器地图/PERR 组号/握手与忙丢/加固规格)
@@ -1995,20 +1797,19 @@ FuSa/ESM 输出 (双轨):
 
 ---
 
-## 10. common_modules — 公共基础单元
+## 9. common_modules — 公共基础单元
 
-### 10.1 概述
+### 9.1 概述
 
-`common_modules/` 是全仓 FuSa 设计共用的标准单元**单一源**目录 (2026-11-05 收编, 各设计从此引用, 禁止再留本地副本): 2 个同步器 + 1 个复位同步器 + 2 个寄存器保护 wrap, 共 5 个单元。全部为无编程寄存器面的纯 RTL 叶单元。
+`common_modules/` 是全仓 FuSa 设计共用的标准单元**单一源**目录 (2026-11-05 收编, 各设计从此引用, 禁止再留本地副本): 2 个同步器 + 1 个复位同步器 + 1 个寄存器保护 wrap, 共 4 个单元。全部为无编程寄存器面的纯 RTL 叶单元。
 
-### 10.2 sync_2dff — 多位电平同步器
+### 9.2 sync_2dff — 多位电平同步器
 
-用途: 电平信号跨时钟域同步的标准单元 (CDC 第 1/2 级, 亚稳态吸收); 全仓信号同步一律例化本单元 (编码规则)。脉冲信号不可直通 (须源域 toggle 化)。
+用途: 电平信号跨时钟域同步的标准单元 (CDC 第 1/2 级, 亚稳态吸收); 全仓信号同步一律例化本单元 (编码规则)。脉冲信号不可直通 (须源域 toggle 化)。**复位值固定 0** (2026-12-02: `RST_VAL` 复位电平参数退役): 需要非 0 复位值的信号 (如互补轨的 `_n` 位) 在本单元前后各取反一次 —— 移位链对取反线性, 逐拍等价 (样板: 9.int_prot `u_chk_sync` 的 chk 侧, 复位期间仍得互补空闲电平 0/1)。
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
 | WIDTH | 1 | 数据位宽 |
-| RST_VAL | '0 | 复位期间输出值 (位宽 WIDTH) |
 | STAGES | 2 | 同步级数: 2 (默认) 或 3 |
 
 | 端口 | 方向 | 位宽 | 说明 |
@@ -2018,11 +1819,11 @@ FuSa/ESM 输出 (双轨):
 | d | input | WIDTH | 源域来的电平输入 |
 | q | output | WIDTH | 同步后输出 |
 
-三个实现分支 (`define` 选择): `+define+FPGA` 行为 RTL + ASYNC_REG 属性 (综合器识别为同步链, 不拆分/两级靠近摆放); `+define+ASIC_SYNCELL` 例化工艺库硬核同步单元 `SYNC_2DFF_TECH_CELL` (RST_VAL=1 需换 set 变体单元; STAGES=3 在 cell 后补一级行为 DFF); 都不定义 = ASIC 仿真分支 (行为模型, GLS 由网表替代)。
+两个实现分支 (`define` 选择): `+define+DG_SIM` 仿真分支 = 行为 RTL (各设计 run 脚本同时带 `+define+DG_SIM` 和 `+define+HW_VP`); 都不定义 = ASIC 后端分支, 每 bit 例化工艺库 2FF 同步宏 `macro_dsync` (异步低有效复位 `clb`), STAGES=3 时在宏后再例化一级 `sync_dff` cell (同样用 cell 表征)。
 
-### 10.3 sync_dff — 单级打拍器
+### 9.3 sync_dff — 单级打拍器
 
-用途: 同域/已同步信号的追加一拍延迟 (如 apb2mbus 中 toggle 同步链的第 3 拍)。**不吸收亚稳态**: CDC 第一/第二级必须用 sync_2dff, 本单元只作其后的补充拍。
+用途: 同域/已同步信号的追加一拍延迟 (如 apb2mbus 中 toggle 同步链的第 3 拍)。**不吸收亚稳态**: CDC 第一/第二级必须用 sync_2dff, 本单元只作其后的补充拍。复位值固定 0; 需要非 0 复位值时在本单元前后各异或一次空闲值 (样板: 3.ia_bus_timeout `u_rail_sync` 前后异或 `RAIL_IDLE`, 复位期间 rail 镜像仍为空闲互补值 1010)。
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
@@ -2030,14 +1831,11 @@ FuSa/ESM 输出 (双轨):
 
 端口与 sync_2dff 相同 (clk / rstn / d / q)。
 
-### 10.4 rst_sync — 复位同步器
+两个实现分支 (`define` 选择): `+define+HW_VP` 仿真分支 = 行为 RTL (本单元的仿真宏是 HW_VP, 与 sync_2dff / fusa_rst_sync 的 DG_SIM 不同); 都不定义 = ASIC 后端分支, 按 `+define+SAMSUNG_4LPP_6P25T` / `+define+SAMSUNG_4LPP_7P94T` 例化工艺库带异步复位的 DFF cell (复位经反相器由低有效转高有效)。
 
-用途: 复位入口标准单元: **异步断言 / 同步释放**——复位进来立即生效 (零延迟, 复位入口语义), 释放经 SYNC_LVL_NUM 级同步对齐 clk (首级吸收亚稳, 其余每级一整拍解析), 消除释放沿的 recovery/removal 违例。复位期间输出恒 DEF_VAL, 释放值恒 ~DEF_VAL (d 恒接 ~DEF_VAL)。
+### 9.4 fusa_rst_sync — 复位同步器
 
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| SYNC_LVL_NUM | 2 | 同步级数, ≥2 (elaboration $error); 一级亚稳吸收 + 一级解析 |
-| DEF_VAL | 1'b0 | 复位断言期间的输出值 (低有效复位取 0, 释放 = 1) |
+用途: 复位入口标准单元: **异步断言 / 同步释放**——复位进来立即生效 (零延迟, 复位入口语义), 释放经固定 2 级同步对齐 clk (首级吸收亚稳, 第二级一整拍解析), 消除释放沿的 recovery/removal 违例。复位期间输出 0 (低有效), 释放后为 1。2026-12-02 由 `rst_sync` 更名, 同日收编工艺复位同步宏: 无参数 (原 `SYNC_LVL_NUM` / `DEF_VAL` 退役), 原 3 级例化 (1.hang_prot、3.ia_bus_timeout) 随之改为 2 级。
 
 | 端口 | 方向 | 位宽 | 说明 |
 |------|------|------|------|
@@ -2046,9 +1844,9 @@ FuSa/ESM 输出 (双轨):
 | scan_mode | input | 1 | DFT: 1 = 输出 mux 直选原始 rstn (旁路同步链, 复位作为 ATPG 控制信号经主输入可控; 同步 FF 照常挂链) |
 | rstn_s | output | 1 | 同步释放后的复位输出 |
 
-实现分支同 sync_2dff (FPGA / ASIC_SYNCELL / 仿真)。ASIC_SYNCELL 分支例化同一 `SYNC_2DFF_TECH_CELL` (D 恒接 1), 硬核单元固定 2 级/复位值 0: 仅支持 SYNC_LVL_NUM=2 且 DEF_VAL=0, 非默认参数 elaboration 报错。
+两个实现分支 (`define` 选择): `+define+DG_SIM` 仿真分支 = 行为 RTL; 都不定义 = ASIC 后端分支, 例化工艺库带 scan 旁路的复位同步宏 `reset_sync_w_bypass`。
 
-### 10.5 reg_wrap — 偶校验寄存器 wrap (SIL2)
+### 9.5 reg_wrap — 偶校验寄存器 wrap (SIL2)
 
 用途: 每个 SW 可见寄存器一个实例: 存储 + 偶校验 FuSa 监视 (各 IP regfile 的标准件, PERR 组的组粒度即一个 wrap)。寄存器语义 (W1C / sticky / follow) 由 parent 编码——parent 算好下一拍值经 wdata/wr 写入, wrap 本身语义无关。
 
@@ -2070,28 +1868,15 @@ FuSa/ESM 输出 (双轨):
 
 机制: data_q 与偶校验 par_q **同拍整体装载**——数据位或校验位任一单 bit 翻转都失配 (`^data_q != par_q`, 双向 fail-visible); flt 粘滞带反相副本 (SEU 清 0 自愈回置位, 永不静默丢失); flt W1C CPU 优先, 活源下一拍重置; selftest_key 注错只动校验位**永不损坏 data_q** (随写注错 = 新数据奇偶存反; 单独注错 = 翻已存奇偶, 恢复 = 重写该寄存器)。
 
-### 10.6 reg_wrap_secded — SECDED 寄存器 wrap (SIL3)
+### 9.6 信息来源
 
-用途: reg_wrap 的 SIL3 升级替换: 端口/注入契约完全一致, 例化处改名即热换, 外层骨架零改动。保护 = 扩展汉明 (39,32) SECDED: 单比特纠 + 写回自愈 / 双比特检出, 供 ASIL-D 级全值配置寄存器用。
-
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| W | 32 | 寄存器位宽; (39,32) 码上限 32, 超出 elaboration $fatal |
-| RESET | '0 | 复位值 |
-
-端口与 reg_wrap 完全一致 (clk / rst_n / wdata / wr / rdata / selftest_key / flt / flt_w1c)。
-
-机制: ecc_q = {h[5:0], p} (6 位汉明 + 1 位总校验) 与 data_q 同拍整体装载; 连续译码: syn_p=1 & syn_h=0 → 总校验自身翻转, 纠回; syn_p=1 & syn_h≠0 → 单比特, 定位翻该位 (数据位纠后整码重算写回); syn_p=0 & syn_h≠0 → 双比特, 只检出置 flt 不纠。**可纠错也上报 flt** (潜伏故障记账, ISO 26262); flt 反相副本自愈与 W1C 语义同 reg_wrap; 注错随写 = 新码总校验存反, 单独 = 翻已存 p (数据恒不损坏)。
-
-### 10.7 信息来源
-
-- `common_modules/sync_2dff.sv` / `sync_dff.sv` / `rst_sync.sv` / `reg_wrap.sv` / `reg_wrap_secded.sv` — 各文件头注释 (用途/参数/分支/机制) 与实现, 逐文件转录。
+- `common_modules/rtl/sync_2dff.sv` / `sync_dff.sv` / `fusa_rst_sync.sv` / `reg_wrap.sv` — 各文件头注释 (用途/参数/分支/机制) 与实现, 逐文件转录。
 
 ---
 
-## 11. 11.audio_sram — audio_sram (音频 32bit SRAM 奇偶包封)
+## 10. 11.audio_sram — audio_sram (音频 32bit SRAM 奇偶包封)
 
-### 11.1 概述
+### 10.1 概述
 
 audio_sram 是音频子系统共享 32bit SRAM 的 FuSa 数据面加固 IP：每次访问都是整 32bit 字（无 partial），在 RAM 接口处做奇偶拼位（写）与重算比较（读）。检错码为 **(33,32) 单校验位 parity —— 只检不纠**（v3，用户钦定 "不做 ECC 只做 parity"）：写侧 `p = ^{addr, data}`（**地址折入**，v3.1 零存储/零周期新增读侧错行 wrong-row 检出），读侧重算并与存储校验位比较，失配即置粘滞 `esm_err`，数据**原样交付**（raw delivery，标记坏而不再生）。单比特（数据位/校验位）100% 检出；同字双比特为文档化盲区，强制 bit interleave 摊物理 MBU。宏 33b（32+1 标准编译器字宽）。数据面/事件面在 sram_clk 域，配置面为 mbus leaf；规则 23 双域 regfile 收编全部 CDC。ID `5AFE_A002`。
 
@@ -2101,7 +1886,7 @@ audio_sram 是音频子系统共享 32bit SRAM 的 FuSa 数据面加固 IP：每
 - `audio_sram_macro`：行为宏（33b；上电内容全 0 为合法奇偶码字，真实宏上电随机 → 初始化契约升级为强制）。
 - `audio_sram_regfile`：双域寄存器文件（mbus + sram_clk），镜像/影子/粘滞/快照全 reg_wrap。
 
-### 11.2 参数 (Parameters)
+### 10.2 参数 (Parameters)
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
@@ -2110,7 +1895,7 @@ audio_sram 是音频子系统共享 32bit SRAM 的 FuSa 数据面加固 IP：每
 | `SYNC_STAGE` | 3 | 跨域同步链级数（2\|3） |
 | `AW` | `$clog2(DEPTH)` | SRAM 地址位宽（约束 AW ≤ 24） |
 
-### 11.3 IO 接口 (Ports)
+### 10.3 IO 接口 (Ports)
 
 时钟 / 复位 / DFT：
 
@@ -2152,9 +1937,9 @@ ESM 双轨：
 | `esm_fault` / `esm_fault_n` | output | 1 | 监视器自身故障（CNT_DUP \| 在途奇偶 PERR5/PERR6 \| 忙丢 \| 自测位） |
 | `reg_par_fault` / `reg_par_fault_n` | output | 1 | 寄存器面奇偶错误 |
 
-### 11.4 寄存器 (Register Map)
+### 10.4 寄存器 (Register Map)
 
-mbus leaf，`[15:8]`=IDX，`[7:0]`=偏移，32bit：
+mbus leaf，`[15:8]`=IDX，`[7:0]`=偏移，32bit。**合法偏移只有 0x00–0x20 与 0xFC (ID); 0x24–0xFB 整段为保留空洞** (读 0 / 写忽略 / 不发起 CDC 命令; 2026-12-03 修复: `range_ok` 改比 `addr[7:2]`, 此前 `addr[7:6]` 不参与译码、0x40/0x80/0xC0 起的偏移镜像到 0x00–0x20)：
 
 | 偏移 | 名称 | 类型 | 字段 |
 |---|---|---|---|
@@ -2171,18 +1956,18 @@ mbus leaf，`[15:8]`=IDX，`[7:0]`=偏移，32bit：
 
 PERR 组号（STA_PAR bit = 2+组号）：0=CFG_EN / 1=CFG_INJ / 2=STA_ERR / 3=STA_FAULT / 4=STA_LAT / 5=命令在途奇偶 / 6=在途写锁存奇偶。PAR_FAULT = 全组或 + 自测锁存。
 
-### 11.5 信息来源
+### 10.5 信息来源
 
 - `11.audio_sram/rtl/audio_sram_top.sv` / `audio_sram_regfile.sv` / `audio_sram_core.sv` / `audio_sram_macro.sv` — 头注释（寄存器表/架构）与端口声明。
 - `11.audio_sram/doc/design_spec.md` — 设计规格（背景/论证/顶层结构/寄存器/验证）。
 
 ---
 
-## 12. 12.axi2sram_ctrl — axi2sram_ctrl (AXI4 256bit 从端 SRAM 控制器, ECC + FuSa)
+## 11. 12.axi2sram_ctrl — axi2sram_ctrl (AXI4 256bit 从端 SRAM 控制器, ECC + FuSa)
 
-### 12.1 概述
+### 11.1 概述
 
-axi2sram_ctrl 是系统 NIC 从端 → 1MB SRAM 宏的 FuSa 控制器：AXI4 256bit 从口 + **(266,256) 单码字 SECDED 数据面**（256 数据 + 10 校验位：9 汉明 + 1 总偶 p；v4.1 用户钦定省面积 + 常规 SRAM 免 interleave，ECC 18→10b/行 −44%，并发纠 2→1，hpos≤127 与旧 (137,128) 码一致）+ 双域寄存器面（规则 23）+ 初始化引擎 + 独占访问监视器 + **运行时 BYPASS**（同一颗 IP 双用途：初始化前一次配置，FuSa 工业 ECC+RMW / 消费电子全旁路）。v3.9 数据面防护（FSM one-hot 合法性 + cmdq/wskip 头词存储奇偶）补上 FMEDA 最大 DC 空洞。数据面/引擎在 axi_clk 域，配置面为 mbus leaf。ID `5AFE_A201`。
+axi2sram_ctrl 是系统 NIC 从端 → 1MB SRAM 宏的 FuSa 控制器：AXI4 256bit 从口 + **(266,256) 单码字 SECDED 数据面**（256 数据 + 10 校验位：9 汉明 + 1 总偶 p；v4.1 用户钦定省面积 + 常规 SRAM 免 interleave，ECC 18→10b/行 −44%，并发纠 2→1，hpos≤127 与旧 (137,128) 码一致）+ 双域寄存器面（规则 23）+ 初始化引擎（v4.5 起**只由软件触发**，上电不自动扫片）+ 独占访问监视器 + **运行时 ECC/BYPASS 模式**（同一颗 IP 双用途：上电默认 bypass，ECC 开关为 4bit 码字、写入即生效，扫片只由软件的 INIT_REQ 触发；FuSa 工业用 ECC+RMW / 消费电子全旁路，软件规程见下）。v3.9 数据面防护（FSM one-hot 合法性 + cmdq/wskip 头词存储奇偶）补上 FMEDA 最大 DC 空洞。数据面/引擎在 axi_clk 域，配置面为 mbus leaf。ID `5AFE_A201`。
 
 **AXI4 协议支持范围**（2026-11-26 验证 + 修复 BUG-1，见 `12.axi2sram_ctrl/doc/test_plan.md`）：
 burst 支持 FIXED（每拍同址）/ INCR（起始地址可非对齐，非首拍对齐到 size）/ WRAP（len 1/3/7/15，起始按规范须对齐，非对齐时本 IP 容错按 size 下对齐）；size 0..5（≤ 总线 32B）、任意 WSTRB（字节粒度合并）；独占访问（监视器粒度 = {id, 首拍所在 32B 行}，单项）；id/user 原样回传；AW/AR 同拍竞争由 rac 严格轮询（RR）仲裁（v4.2，持续有效的一侧不会饿死另一侧），主设备不得依赖跨通道执行次序。性能（周期精确，`12.axi2sram_ctrl/doc/perf_report.md`）：AR→首 R 3 拍、AW→B 2 拍（WLAST→B 恒 2 拍）；读/写稳态各 1 行/拍（19.2 GB/s @600MHz，读写共用单口）；FuSa 部分写 RMW 2 拍/笔（BYPASS 1 拍）；ECC 单比特纠正不占周期；8B 窄拍每拍占一次行访问（有效载荷 25%，需 NIC upsizer 打包）。不支持/未定义：burst=11、size>5、地址越出 DEPTH×32B（高位截断别名，NIC 译码保证不发）、AWCACHE/PROT/QOS/REGION（无端口）；均无 SLVERR 防御（v3.6 退役）。
@@ -2195,7 +1980,19 @@ burst 支持 FIXED（每拍同址）/ INCR（起始地址可非对齐，非首�
 - `axi2sram_ctrl_regfile`：双域寄存器文件（mbus + axi_clk），镜像/影子/粘滞/快照全 reg_wrap。
 - `fifo_sync`：同步 FIFO（命令/读跳过/写跳过/B 响应缓冲 bskip）。
 
-### 12.2 参数 (Parameters)
+**初始化与 ECC/BYPASS 的软件规程（v4.5，用户钦定）**：硬件**从不自动扫片** —— 复位释放后 AXI 接受立即放开，默认 bypass（ECC 关），非 FuSa 场景零配置直接使用；FuSa 场景由 RV 在 TCM/BROM 中执行初始化软件：
+
+| 场景 | 软件动作 |
+|---|---|
+| 非 FuSa 上电 | 零配置，直接使用 |
+| FuSa 上电 | 写 `CFG_CTRL=0x1AF`（key + 码字 1111 + INIT_REQ）→ 轮询 `STA_INIT[1] INIT_DONE`=1（全片扫零码字完成）→ 读回 `CFG_CTRL[3:0]`=1111 → 使用 |
+| FuSa → 非 FuSa | 跳到非 SRAM 区执行 → 写 `0x00A0`（切 bypass，不扫片，数据保留；要干净数据写 `0x01A0` 扫零）→ 使用 |
+| 非 FuSa → FuSa | 跳到非 SRAM 区执行 → 写 `0x1AF` → 轮询 INIT_DONE → 使用（整片清零重建 ECC） |
+| 切换通用约束 | 切换 / 扫片窗口内软件保证无其它总线主机访问本 SRAM（硬件不做访问隔离：扫片只暂停新的 AXI 接受，队列中已接受的命令按序完成） |
+
+`STA_INIT[1] INIT_DONE` = "最近一次软件扫片已完成"（INIT_REQ 接受拍清 0、扫完置 1、复位 0），上电后为 0。漏使能 ECC = 全程无 ECC 且事件面静默，上述序列与读回确认须列入 safety manual。
+
+### 11.2 参数 (Parameters)
 
 `axi2sram_ctrl_top` 全部 parameter（`LAW` 已移入 body `localparam`，2026-11-25 为 Verdi 源码解析合规）：
 
@@ -2209,7 +2006,7 @@ burst 支持 FIXED（每拍同址）/ INCR（起始地址可非对齐，非首�
 | `SYNC_STAGE` | 3 | 跨域同步链级数（2\|3） |
 | `LAW` | `$clog2(DEPTH)` | 行地址位宽（body localparam，约束 LAW ≤ 21） |
 
-### 12.3 IO 接口 (Ports)
+### 11.3 IO 接口 (Ports)
 
 时钟 / 复位 / DFT：
 
@@ -2242,6 +2039,12 @@ AXI4 从端（256bit，axi_clk 域）：
 | AR | `axi_arvalid`/`axi_arready` / `axi_arid`[SIDW] / `axi_araddr`[PAW] / `axi_arlen`[8] / `axi_arsize`[3] / `axi_arburst`[2] / `axi_arlock` / `axi_aruser`[USERW] | in/out/in/in/in/in/in/in/in |
 | R | `axi_rvalid`/`axi_rready` / `axi_rid`[SIDW] / `axi_rdata`[256] / `axi_rresp`[2] / `axi_rlast` / `axi_ruser`[USERW] | out/in/out/out/out/out/out |
 
+SRAM 可访问指示（axi_clk 域，v4.5）：
+
+| 端口 | 方向 | 位宽 | 说明 |
+|---|---|---|---|
+| `oc_sram_rdy_o` | output | 1 | 电平 = `!(扫片挂起 \|\| 扫片中 \|\| 数据面冻结)`，core 寄存输出无毛刺。复位释放后下一拍即为 1；软件触发 INIT_REQ 的扫片期间为 0，扫完回 1；dp_fault 冻结期间为 0。**不得再用作 RV 复位释放门控**（扫片由 RV 自己的软件触发，门控会在扫片时复位 RV 自身）；供其它总线主机作访问放行条件或状态观测 |
+
 ESM 双轨（mbus 域）：
 
 | 端口 | 方向 | 位宽 | 说明 |
@@ -2250,14 +2053,14 @@ ESM 双轨（mbus 域）：
 | `esm_fault` / `esm_fault_n` | output | 1 | 监视器自身故障（CNT_DUP \| DP_FSM \| 在途奇偶 PERR6/PERR7 \| 忙丢 \| 自测位） |
 | `reg_par_fault` / `reg_par_fault_n` | output | 1 | 寄存器面奇偶错误 |
 
-### 12.4 寄存器 (Register Map)
+### 11.4 寄存器 (Register Map)
 
-mbus leaf，`[15:8]`=IDX，`[7:0]`=偏移，32bit：
+mbus leaf，`[15:8]`=IDX，`[7:0]`=偏移，32bit。**合法偏移只有 0x00–0x3C 与 0xFC (ID); 0x40–0xFB 整段为保留空洞** (读 0 / 写忽略 / 不发起 CDC 命令; 2026-12-03 修复: `range_ok` 改比 `addr[7:2]`, 此前 `addr[7]` 不参与译码、0x80–0xBC 别名到 0x00–0x3C)：
 
 | 偏移 | 名称 | 类型 | 字段 |
 |---|---|---|---|
 | 0x00 | `CFG_EN` | RW | `[3:0]` 监控使能 4bit 码（复位 1111 默认开） |
-| 0x04 | `CFG_INJ1` | RW | `[7:4]` key=1010；`[3:0]` 注错使能 4bit 码（复位 0000 默认关）；`[19:11]` pos = 汉明位置 1..266（9bit，266=总偶 p）；`[31:20]` 保留写 0 |
+| 0x04 | `CFG_INJ1` | RW | `[7:4]` key=1010；`[3:0]` 注错使能 4bit 码（复位 0000 默认关）；`[19:11]` pos = 汉明位置 1..266（9bit，266=总偶 p）；`[10:8]` 保留写 0。读回 `[19:0]` = 上次合法写入值（key 原值，码字段经 SEC 纠正），`[31:20]` 读 0（v4.6 修复：此前 image 只存 `[18:0]`，pos≥256 读回丢 pos[8]） |
 | 0x08 | `CFG_INJ2` | RW | 同构第二注错通道（同字两位 = 双比特注入） |
 | 0x0C | `STA_ERR` | RW1C | `[0]` CERR 可纠；`[1]` DERR 不可纠；`[2]` DERR_ORG 有机不可纠（注错期间屏蔽）；`[4]` DP_FSM；`[5]` DP_CMDQ；`[6]` DP_WSKIP；`[7]` DP_RSKIP；`[8]` DP_BSKIP（v3.9/v4.0 数据面防护事件面：FSM=critical 冻结，fifo 词=毒化完成不冻结） |
 | 0x10 | `STA_FAULT` | RW1C/R | 监视器自身故障源查询面（esm_fault 之源）：`[0]` CNT_DUP；`[1]` DP_FSM（FSM critical 冻结→SoC 复位级）；`[2]` CMD_PAR（RO，PERR6）；`[3]` WLT_PAR（RO，PERR7）；`[4]` WR_DROP（RO）；`[31]` FLT_TEST（RW1C，CFG_REGST[7]） |
@@ -2267,25 +2070,28 @@ mbus leaf，`[15:8]`=IDX，`[7:0]`=偏移，32bit：
 | 0x20 | `CNT_CERR` | RW | `[15:0]` 可纠事件计数（饱和，Q/Q_n 自检） |
 | 0x24 | `CNT_DERR` | RW | `[15:0]` 不可纠事件计数 |
 | 0x28 | `STA_CDC` | RW1C/R | `[0]` CFG_BUSY（RO）；`[1]` WR_DROPPED（W1C） |
-| 0x2C | `STA_INIT` | RO | `[0]` INIT_BUSY；`[1]` INIT_DONE（首次扫片完成粘滞） |
-| 0x30 | `CFG_CTRL` | RW(key) | `[7:4]` key=1010；`[1]` BYPASS 运行时 ECC+RMW 旁路（粘滞读回，切换自动全片重扫）；`[0]` INIT_REQ 重扫脉冲（读回 0） |
+| 0x2C | `STA_INIT` | RO | `[0]` INIT_BUSY 扫片中；`[1]` INIT_DONE = **最近一次软件扫片已完成**（INIT_REQ 接受拍清 0、扫完置 1、复位 0；v4.5 起上电不扫片，复位后读 0） |
+| 0x30 | `CFG_CTRL` | RW(key) | `[7:4]` key=1010；`[3:0]` **ECC 使能 4bit 码字**（0000 = ECC 关 = bypass，**复位默认**；1111 = ECC 开；写入即生效；单 bit 错最近邻纠正写回，平局按"保护使能"侧解码 = ECC 开；非法码整写拒绝，连 INIT_REQ 一并丢弃）；`[8]` INIT_REQ 扫片请求脉冲（全片写零，按当前模式编码；**唯一的扫片触发源**；读回 0）。读回 `[3:0]` = 生效码字，其余位读 0 |
 | 0x34 | `STA_EXC` | RO | `[0]` EXCL_SET 独占监视器有效 |
 | 0x38 | `SNAP_CMD` | RO | `[31:0]` 毒命令词低 32b（cmdq 头词奇偶失配消费拍锁存，复位清，诊断证据） |
 | 0x3C | `SNAP_W` | RO | `[15:0]` {wlast, 毒拍行地址}（wskip 头词奇偶失配；LAW≤15） |
 | 0xFC | `ID` | RO | `32'h5AFE_A201 \| IDX` |
 
-PERR 组号（STA_PAR bit = 2+组号）：0=CFG_EN / 1=CFG_INJ1 / 2=CFG_INJ2 / 3=STA_ERR / 4=STA_FAULT / 5=STA_LAT / 6=命令在途奇偶 / 7=在途写锁存奇偶 / 8=CFG_CTRL / 9=STA_INIT/STA_EXC。
+PERR 组号（STA_PAR bit = 2+组号）：0=CFG_EN / 1=CFG_INJ1 / 2=CFG_INJ2 / 3=STA_ERR / 4=STA_FAULT / 5=STA_LAT / 6=命令在途奇偶 / 7=在途写锁存奇偶 / 8=CFG_CTRL image + ECC 使能码字影子（同组） / 9=STA_INIT/STA_EXC。
 
-### 12.5 信息来源
+**回归与待办（2026-12-04，VM VCS，工作区真实公共单元）**：主 TB 4324 checks / proto 5 配置 / perf 45036 全 PASS。**综合注意（2026-12-04）**：`mcu_sram_wrapper` 注错掩码的"2 的幂位置 → 汉明位序号"原写 `$clog2(pos)`，参数为运行期变量，SoC 物理综合报 "non constant math functions is not supported for synthesis"；已改为常量边界 for + 常量下标（v4.1 引入，本地流程无综合环节故未暴露）。接口与寄存器不变；**GitHub 上已提交的版本仍是旧写法，需合入本次修改后重新综合**。待办：① 覆盖率排除文件在 v4.2–v4.6 后待重生成（其中 ECC 使能码字尚无单比特纠正注错用例，明细见 `design_spec.md` 覆盖率现状注记）；② 2026-12-01 评审项未改 —— 毒读按坏 len 出拍 / 跨行独占仍 EXOKAY / WSTRB=0 的成功独占写不清监视器 / FSM `st_bad` 为奇偶非 one-hot（多热漏检）。
+
+### 11.5 信息来源
 
 - `12.axi2sram_ctrl/rtl/axi2sram_ctrl_top.sv` / `axi2sram_ctrl_regfile.sv` / `axi2sram_ctrl_core.sv` / `axi2sram_ctrl_macro.sv` / `mcu_sram_wrapper.sv` / `fifo_sync.v` — 头注释与端口声明。
-- `12.axi2sram_ctrl/doc/design_spec.md` — 设计规格（需求/架构/ECC/验证矩阵）。
+- `12.axi2sram_ctrl/doc/design_spec.md` — 设计规格（需求/架构/ECC/验证矩阵；v4.6）。
+- `12.axi2sram_ctrl/doc/test_plan.md` / `perf_report.md` — AXI 协议完备性验证计划与性能基线。
 
 ---
 
-## 13. 13.aon_ctrl — aon_ctrl (AON 域 L1/L2 FCHM 错误码捕获)
+## 12. 13.aon_ctrl — aon_ctrl (AON 域 L1/L2 FCHM 错误码捕获)
 
-### 13.1 概述
+### 12.1 概述
 
 aon_ctrl 是 AON (Always-On) 域的 **L1/L2 FCHM (Fault Channel Monitor) 错误码捕获 IP**：单 `apb_clk` 时钟域的 APB3 从端寄存器面，**纯捕获状态面**（无配置寄存器）。L1/L2 FCHM 在 `cf_wr` 有效拍把 `err_code` 锁存进各自只读状态寄存器，SW 经 APB3 读回；捕获事件同时置粘滞 `STA_CAP` 供 SW 轮询（W1C 清）。每个存储寄存器都是 `reg_wrap` 实例（存储 + 偶校验 + 自带粘滞 flt），奇偶故障聚合为 `reg_par_fault/_n` 双轨送 ESM。单域无 CDC、无复位同步器。ID `A0C0_1000`。
 
@@ -2294,14 +2100,14 @@ aon_ctrl 是 AON (Always-On) 域的 **L1/L2 FCHM (Fault Channel Monitor) 错误�
 - `aon_ctrl_top`：集成顶层（薄壳）——APB3 从端 + FCHM 捕获输入 + ESM 双轨，只例化 regfile。
 - `aon_ctrl_regfile`：寄存器文件——APB3 译码 + 捕获 + 奇偶保护（reg_wrap）+ ID。
 
-### 13.2 参数 (Parameters)
+### 12.2 参数 (Parameters)
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
 | `ECW` | 8 | err_code 位宽（l1/l2 同宽） |
 | `IDX` | 0 | 实例号（ID 低字节） |
 
-### 13.3 IO 接口 (Ports)
+### 12.3 IO 接口 (Ports)
 
 时钟 / 复位：
 
@@ -2334,7 +2140,7 @@ ESM 双轨：
 |---|---|---|---|
 | `reg_par_fault` / `reg_par_fault_n` | output | 1 | 寄存器面奇偶错误（本 IP 无 esm_err/esm_fault 轨） |
 
-### 13.4 寄存器 (Register Map)
+### 12.4 寄存器 (Register Map)
 
 APB3，`paddr[7:0]`，32bit，零等待（`pready=1`）：
 
@@ -2349,7 +2155,9 @@ APB3，`paddr[7:0]`，32bit，零等待（`pready=1`）：
 
 PERR 组号（STA_PAR bit = 2+组号）：0=L1_ERR_CODE / 1=L2_ERR_CODE / 2=STA_CAP。PAR_FAULT = PERR0\|PERR1\|PERR2\|自测锁存。
 
-### 13.5 信息来源
+**译码现状（未修复，2026-12-04 记录）**：`wsel = paddr[4:2]`，`paddr[7:5]` 不参与译码 —— 0x20 起的偏移（如 0x2C / 0x30 及其 +0x40 / +0x80 / +0xC0 副本）会**镜像**到 0x00–0x10 的寄存器；仅 ID 为 0xFC 精确译码。与 2026-12-03 修复前的五个 mbus 叶端同类，本 IP 尚未修改。
+
+### 12.5 信息来源
 
 - `13.aon_ctrl/rtl/aon_ctrl_top.sv` / `aon_ctrl_regfile.sv` — 头注释（寄存器表/架构）与端口声明。
 - `13.aon_ctrl/doc/design_spec.md` — 设计规格（概述/架构/寄存器/捕获语义/奇偶保护/复位）。
@@ -2363,13 +2171,12 @@ PERR 组号（STA_PAR bit = 2+组号）：0=L1_ERR_CODE / 1=L2_ERR_CODE / 2=STA_
 | `4.fusa_ips[资料]/1.duplication` | DCLS 双核锁步自动复制工具 (单核 RTL → test_dcls.v 类锁步顶层) | `gen_dcls.sh` 一条命令 run/regress/clean; 权威实现 `script/dcls_auto_py3.py`, 规格见 `doc/SPEC.md`, demo `fusa_comparator.v` |
 | `4.fusa_ips[资料]/2.sram_wrap_w.ecc` | SRAM ECC 包装 (SECDED 编解码 + 存储封装) | `ecc_secded.v` / `ecc_secded_tab.vh` + mem wrap |
 | `4.fusa_ips[资料]/3.reg_gen_parity` | 寄存器面生成工具 (xlsx → SystemRDL + RTL + C 头) | `gen_regfile.sh`; 权威规格 `reg_gen_py/SPEC.md` |
-| `7.l1_fchm` | (空目录, 无文件) | — |
-| `10.tmp` | 草稿/分析暂存 (analysis.md / check_widths.py / reg.v / top_pmu_apb_reg.v) | — |
-| 仓库根 | 需求/分析输入: `FuSa_设计分析(参考TI_RM5xx).xlsx`, `X7A_MCUSys_功能安全设计方案.docx`, 覆盖率脚本 `covx.py` | — |
+| `14.sysctrl` | 系统控制寄存器 (mcusys_ciu) 的 reg_gen_parity 加固试验: `1.orig/mcusys_ciu.v` 原始寄存器文件 + `3.reg_gen_parity/` (工具副本, 含 `formal/` 原件↔生成件等价 miter), 暂无交付 FuSa RTL | `3.reg_gen_parity/gen_regfile.sh` |
+| 仓库根 | 需求/分析输入: `FuSa_设计分析(参考TI_RM5xx).xlsx`, `X7A_MCUSys_功能安全设计方案.docx`, `SFF计算框架.xlsx`; 评审记录 `doc/rtl_review_2026-11-24.md` | — |
 
 ## 附录 B. 本次汇总发现的 RTL/文档不一致清单
 
-以下 18 处为本次逐 IP 转录时与 RTL 交叉核对发现并修正的过期点 (正文均已按 RTL 列写; 修复源文档时按此清单逐条对齐即可):
+以下 16 处为本次逐 IP 转录时与 RTL 交叉核对发现并修正的过期点 (正文均已按 RTL 列写; 修复源文档时按此清单逐条对齐即可):
 
 | # | 设计 | 位置 | doc 侧写法 | RTL 实际 (正文采用) | 章 |
 |---|------|------|-----------|---------------------|-----|
@@ -2382,21 +2189,18 @@ PERR 组号（STA_PAR bit = 2+组号）：0=L1_ERR_CODE / 1=L2_ERR_CODE / 2=STA_
 | 7 | ia_bus_timeo | ia_bus_timeo_regfile.md 首行标题 | "ia_timeo_gen_regfile 寄存器说明" | 现模块名 `ia_bus_timeo_regfile` | 3.5 |
 | 8 | cmm | doc §6.4 流程文字 | STA_PAR 位号 "[17] PAR_SELFTEST / [15:4] group k / W1C bit 4+k" (与同文件 §6.0 表亦矛盾) | RTL: [0] PAR_FAULT / [1] _n / [14:2] PERR (bit = 2+组号; 组 11→bit13, 组 12/CMD→bit14) | 4.4 |
 | 9 | cmm | doc §6.1 第 7 步 | ERRSTAT/SRCSTAT/FUSTAT 与 STA_PAR 并列 "expect 0x2" | 前三者静息为 0, 仅 STA_PAR = 0x2 | 4.4 |
-| 10 | esm | design.md (IOFFHR/LR) | "读 IOFFHR → 组合返回当前最高" | RTL 读 mux 返回寄存的 ioffh_r (读脉冲沿捕获; ioffh_comb/ioffl_comb/vec_rd_val 算了未接读 mux), SR2 命中位读后一拍清 | 5.4 |
-| 11 | esm | RTL 头注释 | gclk→vclk CDC 写 "2FF+脉冲展宽" | RTL 实现为每通道源域 toggle + vclk 域 3FF 同步 + 边沿检测出单拍脉冲 (2FF 链 g3_s1/s2 仅观测保留) | 5.3 |
-| 12 | apb2mbus | doc §3.4 参数表 | 列有 AW=16 / DW=32 两个参数 | RTL 文件头明确不设 (mbus 协议定宽 16b 地址/32b 数据) | 6.2 |
-| 13 | reset_checker | doc §5.2 表 | ID 偏移 0x00 | RTL OFF_ID = 0xFC (house 布局 ID 在尾) | 7.4 |
-| 14 | reset_checker | doc §5.7 (REGPAR) | [4]/[5]/[6]=wrap flt, [16]=PERR_CMD, [17]=PAR_SELFTEST, [18]=REG_PROT | RTL: [5:2]=PERR3..0, [6]=REG_PROT; PAR_SELFTEST 锁存无独立读出位 (经 [0] PAR_FAULT 体现) | 7.4 |
-| 15 | reset_checker | doc §5.8 (REGST) | [4:0]TGT / [8]INJ / [9]PASS (§5.9 自检流程位号随之失效) | RTL: [3:0]key=1010 / [4]REG_SELFTEST / [5]PAR_SELFTEST / [11:8]REGSEL | 7.4 |
-| 16 | reset_checker | doc §5.8 | 注入目标组 0..2 (>2 忽略) | RTL: 0..3 (组 3 = CMD wrap), >3 忽略 | 7.4 |
-| 17 | int_prot | design_spec.md §3 文件表 | rtl/int_prot.sv / module int_prot | 实际 rtl/int_prot_core.sv / module int_prot_core (top 内例化名 u_int_prot) | 8.1 |
-| 18 | dup_ctrl | design_spec.md §3 表 | STA_PAR 复位值 0x0 | RTL 组合读出面 bit1 = ~par_fault 静息 1, 静息读值 0x2 (v2 规格表已改标 "静息读 0x2", 已一致; **v3 规格已于 2026-11-08 全文重写**, 本条为历史记录) | 9.4 |
+| 10 | apb2mbus | doc §3.4 参数表 | 列有 AW=16 / DW=32 两个参数 | RTL 文件头明确不设 (mbus 协议定宽 16b 地址/32b 数据) | 5.2 |
+| 11 | reset_checker | doc §5.2 表 | ID 偏移 0x00 | RTL OFF_ID = 0xFC (house 布局 ID 在尾) | 6.4 |
+| 12 | reset_checker | doc §5.7 (REGPAR) | [4]/[5]/[6]=wrap flt, [16]=PERR_CMD, [17]=PAR_SELFTEST, [18]=REG_PROT | RTL: [5:2]=PERR3..0, [6]=REG_PROT; PAR_SELFTEST 锁存无独立读出位 (经 [0] PAR_FAULT 体现) | 6.4 |
+| 13 | reset_checker | doc §5.8 (REGST) | [4:0]TGT / [8]INJ / [9]PASS (§5.9 自检流程位号随之失效) | RTL: [3:0]key=1010 / [4]REG_SELFTEST / [5]PAR_SELFTEST / [11:8]REGSEL | 6.4 |
+| 14 | reset_checker | doc §5.8 | 注入目标组 0..2 (>2 忽略) | RTL: 0..3 (组 3 = CMD wrap), >3 忽略 | 6.4 |
+| 15 | int_prot | design_spec.md §3 文件表 | rtl/int_prot.sv / module int_prot | 实际 rtl/int_prot_core.sv / module int_prot_core (top 内例化名 u_int_prot) | 7.1 |
+| 16 | dup_ctrl | design_spec.md §3 表 | STA_PAR 复位值 0x0 | RTL 组合读出面 bit1 = ~par_fault 静息 1, 静息读值 0x2 (v2 规格表已改标 "静息读 0x2", 已一致; **v3 规格已于 2026-11-08 全文重写**, 本条为历史记录) | 8.4 |
 
-**2026-11-08 复核刷新记录** (RTL 演进导致的正文更新, 非源文档缺陷): 第 9 章按 dup_ctrl v3 (双域 regfile, 规则 23) 重写 —— 新增 STA_CDC 0x0C / ID 改 5AFE_2002 / PERR 扩 7 组 (在途锁存+命令奇偶) / scan_mode 新端口 / FI 01↔10 直切允许 / STA_ERR W1C 与 PERR3 W1C 分离; 第 2 章按两级架构重写 —— edc_top 改为独立聚合器 leaf (STA_PARCORE/STA_RAIL 等, ID EDC0_2000), edc_core 为单 AXI 口旁路 IP (SIDE 角色), edc_regfile 增 STA_MISC 0xB4 busy/drop 面; 第 3 章同构重写 —— ia_bus_timeo_core (单口两流, ID 4941_0002) + ia_bus_timeo_top 聚合器 (ID 4941_2000); 第 1/3 章复位极性改 rstn (2026-11-07 全仓清仓); 全仓 mbus leaf 增 rpar 读回程奇偶契约 (第 1/2/3/4/7/8/9 章 + 第 6 章桥 rpar 检查与 rpar_evt)。
+**2026-11-08 复核刷新记录** (RTL 演进导致的正文更新, 非源文档缺陷): 第 8 章按 dup_ctrl v3 (双域 regfile, 规则 23) 重写 —— 新增 STA_CDC 0x0C / ID 改 5AFE_2002 / PERR 扩 7 组 (在途锁存+命令奇偶) / scan_mode 新端口 / FI 01↔10 直切允许 / STA_ERR W1C 与 PERR3 W1C 分离; 第 2 章按两级架构重写 —— edc_top 改为独立聚合器 leaf (STA_PARCORE/STA_RAIL 等, ID EDC0_2000), edc_core 为单 AXI 口旁路 IP (SIDE 角色), edc_regfile 增 STA_MISC 0xB4 busy/drop 面; 第 3 章同构重写 —— ia_bus_timeo_core (单口两流, ID 4941_0002) + ia_bus_timeo_top 聚合器 (ID 4941_2000); 第 1/3 章复位极性改 rstn (2026-11-07 全仓清仓); 全仓 mbus leaf 增 rpar 读回程奇偶契约 (第 1/2/3/4/6/7/8 章 + 第 5 章桥 rpar 检查与 rpar_evt)。
+
+**2026-12-04 刷新记录** (RTL 演进导致的正文更新, 非源文档缺陷): ① "通用约定"新增"偏移译码"条, 第 1 / 3 / 8 / 10 / 11 章寄存器节补合法偏移与空洞范围 —— 五个 regfile 的 `range_ok` 由只比 `wsel` 改为比较 `addr[7:2]` (2026-12-03); ② 第 11 章 axi2sram_ctrl 按 RTL v4.3~v4.6 更新 (v4.2 轮询仲裁此前已录入): v4.3 上电默认 bypass、v4.4 ECC 使能 4bit 码字 + INIT_REQ 移 [8]、v4.5 硬件不再自动扫片 (全软件规程) + 新端口 `oc_sram_rdy_o` (SRAM 可访问指示, 不作 RV 复位门控)、v4.6 CFG_INJ image 保 pos[8] (读回修复) + 偏移译码修复; ③ 第 12 章 aon_ctrl 补译码现状注记 (同类问题, 未改); ④ 2026-12-04 综合可移植性: axi2sram `mcu_sram_wrapper` 的 `inj_mask` 由 `$clog2(pos)` (运行期变量, SoC 物理综合报错 "non constant math functions") 改为常量循环, 第 11 章补"综合注意"注记 (接口/寄存器不变)。校验手段: 18 个模块的端口/参数名与 10 个 regfile 头注释寄存器表已脚本按名称对照 RTL, 除 `oc_sram_rdy_o` 外无漂移 (位宽/位域未逐项核对)。
 
 ---
 
-*全文完。生成于 2026-11-07; 2026-11-08 复核刷新 (dup_ctrl v3 / parity 与 ia 两级架构 / rpar 契约)。RTL 演进后请以各章"信息来源"所列源文件复核更新。*
-
-
-
+*全文完。生成于 2026-11-07; 2026-11-08 复核刷新 (dup_ctrl v3 / parity 与 ia 两级架构 / rpar 契约); 2026-11-30 删除仓内已不存在的设计并重排章号; 2026-12-04 五个叶端偏移译码修复 + axi2sram_ctrl v4.2~v4.6。RTL 演进后请以各章"信息来源"所列源文件复核更新。*

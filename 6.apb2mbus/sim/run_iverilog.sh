@@ -9,9 +9,9 @@ cd "$(dirname "$0")"
 OUT=apb2mbus_sim.vvp
 rm -f "$OUT"
 
-iverilog -g2012 -DIVERILOG -o "$OUT" -s tb_apb2mbus \
-    ../../common_modules/sync_dff.sv \
-    ../../common_modules/sync_2dff.sv \
+iverilog -g2012 -DIVERILOG -DDG_SIM -DHW_VP -o "$OUT" -s tb_apb2mbus \
+    ../../common_modules/rtl/sync_dff.sv \
+    ../../common_modules/rtl/sync_2dff.sv \
     ../rtl/apb2mbus.sv \
     tb_apb2mbus.sv
 

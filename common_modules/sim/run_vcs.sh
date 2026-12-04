@@ -1,7 +1,7 @@
 #!/bin/bash
 # common_modules: one-command unit regression + raw/exclusion coverage.
 # Coverage includes reg_wrap_secded (W=32/W=8), reg_wrap, sync_2dff (2/3 stages),
-# sync_dff and rst_sync.  No common RTL is modified by the verification flow.
+# sync_dff and fusa_rst_sync.  No common RTL is modified by the verification flow.
 # Usage: bash run_vcs.sh [verdi|cov|clean]
 set -euo pipefail
 
@@ -17,11 +17,11 @@ fi
 mkdir -p "$OUT"
 
 cat > "$OUT/filelist.f" <<EOF
-$ROOT/reg_wrap.sv
-$ROOT/reg_wrap_secded.sv
-$ROOT/sync_2dff.sv
-$ROOT/sync_dff.sv
-$ROOT/rst_sync.sv
+$ROOT/rtl/reg_wrap.sv
+$ROOT/rtl/reg_wrap_secded.sv
+$ROOT/rtl/sync_2dff.sv
+$ROOT/rtl/sync_dff.sv
+$ROOT/rtl/fusa_rst_sync.sv
 $SIM/tb_reg_wrap_secded.sv
 EOF
 
@@ -34,14 +34,14 @@ cat > "$OUT/cov.cfg" <<EOF
 +tree $TOP.u_sync_2dff
 +tree $TOP.u_sync_2dff_3stage
 +tree $TOP.u_sync_dff
-+tree $TOP.u_rst_sync
++tree $TOP.u_fusa_rst_sync
 EOF
 CM="-cm line+cond+fsm+tgl+branch"
 
 if [ "${1:-}" = "verdi" ]; then
    if [ ! -f "$OUT/$TOP.fsdb" ]; then echo "no $OUT/$TOP.fsdb, run sim first"; exit 1; fi
    shift
-   exec verdi -sverilog -f "$OUT/filelist.f" -top $TOP -ssf "$OUT/$TOP.fsdb" "$@"
+   exec verdi -sverilog +define+DG_SIM +define+HW_VP -f "$OUT/filelist.f" -top $TOP -ssf "$OUT/$TOP.fsdb" "$@"
 fi
 if [ "${1:-}" = "cov" ]; then
    if ! ls "$OUT/simv.vdb/snps/coverage/db/testdata"/* >/dev/null 2>&1; then
@@ -56,7 +56,7 @@ rm -rf "$OUT/csrc" "$OUT/simv" "$OUT/simv.daidir" "$OUT/simv.kdb" \
        "$OUT/simv.vdb" "$OUT/urg_report" "$OUT/urg_report_excl"
 
 echo "== vcs compile (all shared cells, five coverage metrics) =="
-vcs -full64 -sverilog +v2k \
+vcs -full64 -sverilog +define+DG_SIM +define+HW_VP +v2k \
     -timescale=1ns/1ps \
     -debug_access+all -kdb -lca \
     $CM -cm_hier "$OUT/cov.cfg" -cm_dir "$OUT/simv.vdb" \

@@ -124,9 +124,8 @@ module tb_reg_wrap_secded;
    logic [7:0] cell_q1;
 
    sync_2dff #(
-      .WIDTH  (8    ),
-      .RST_VAL(8'h00),
-      .STAGES (2    )
+      .WIDTH (8    ),
+      .STAGES(2    )
    ) u_sync_2dff (
       .clk (clk    ),
       .rstn(rst_n  ),
@@ -135,9 +134,8 @@ module tb_reg_wrap_secded;
    );
 
    sync_2dff #(
-      .WIDTH  (8    ),
-      .RST_VAL(8'h00),
-      .STAGES (3    )
+      .WIDTH (8    ),
+      .STAGES(3    )
    ) u_sync_2dff_3stage (
       .clk (clk    ),
       .rstn(rst_n  ),
@@ -146,8 +144,7 @@ module tb_reg_wrap_secded;
    );
 
    sync_dff #(
-      .WIDTH  (8    ),
-      .RST_VAL(8'h00)
+      .WIDTH(8    )
    ) u_sync_dff (
       .clk (clk    ),
       .rstn(rst_n  ),
@@ -158,10 +155,7 @@ module tb_reg_wrap_secded;
    logic cell_scan_mode = 1'b0;
    logic cell_rstn_s;
 
-   rst_sync #(
-      .SYNC_LVL_NUM(2   ),
-      .DEF_VAL     (1'b0)
-   ) u_rst_sync (
+   fusa_rst_sync u_fusa_rst_sync (
       .clk      (clk           ),
       .rstn     (rst_n         ),
       .scan_mode(cell_scan_mode),
@@ -803,9 +797,9 @@ module tb_reg_wrap_secded;
       chk32("T11 w32 reset release", rdata, PAT);
       chk32("T11 w8 reset release", {24'h0, rdata8}, 32'h0000_00A5);
 
-      //==== T12 other common cells: reg_wrap/sync_2dff/sync_dff/rst_sync ====
+      //==== T12 other common cells: reg_wrap/sync_2dff/sync_dff/fusa_rst_sync ====
       chk32("T12 reg_wrap reset", {24'h0, cw_rdata}, 32'h0000_00A5);
-      chk1 ("T12 rst_sync released", cell_rstn_s, 1'b1);
+      chk1 ("T12 fusa_rst_sync released", cell_rstn_s, 1'b1);
       cw_write(8'h00, 1'b0);
       chk32("T12 reg_wrap write 00", {24'h0, cw_rdata}, 32'h0000_0000);
       cw_write(8'hFF, 1'b0);
@@ -851,15 +845,15 @@ module tb_reg_wrap_secded;
       cell_scan_mode = 1'b1;
       rst_n = 1'b0;
       #1;
-      chk1 ("T12 rst_sync scan raw assert", cell_rstn_s, 1'b0);
+      chk1 ("T12 fusa_rst_sync scan raw assert", cell_rstn_s, 1'b0);
       @(negedge clk);
       rst_n = 1'b1;
       #1;
-      chk1 ("T12 rst_sync scan raw release", cell_rstn_s, 1'b1);
+      chk1 ("T12 fusa_rst_sync scan raw release", cell_rstn_s, 1'b1);
       repeat (3) @(negedge clk);
       cell_scan_mode = 1'b0;
       #1;
-      chk1 ("T12 rst_sync functional return", cell_rstn_s, 1'b1);
+      chk1 ("T12 fusa_rst_sync functional return", cell_rstn_s, 1'b1);
 
       //==== 收尾 ====
       if (errors == 0) begin

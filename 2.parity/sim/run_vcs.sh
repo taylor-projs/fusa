@@ -31,12 +31,12 @@ $RTL/edc_site.sv
 $RTL/edc_gen.sv
 $RTL/edc_chk_req.sv
 $RTL/edc_chk_rsp.sv
-$ROOT/../common_modules/reg_wrap.sv
+$ROOT/../common_modules/rtl/reg_wrap.sv
 $RTL/edc_regfile.sv
 $RTL/edc_core.sv
-$ROOT/../common_modules/sync_dff.sv
-$ROOT/../common_modules/sync_2dff.sv
-$ROOT/../common_modules/rst_sync.sv
+$ROOT/../common_modules/rtl/sync_dff.sv
+$ROOT/../common_modules/rtl/sync_2dff.sv
+$ROOT/../common_modules/rtl/fusa_rst_sync.sv
 $APB2MBUS_RTL/apb2mbus.sv
 $RTL/edc_top.sv
 EOF
@@ -59,7 +59,7 @@ run_tb() {
 
    echo "== [$TOPN] vcs compile (with coverage) =="
    rm -rf "$OUTD/simv.vdb"   # 清旧库; 编译期重建 design/shape, 运行期追加 testdata
-   vcs -full64 -sverilog +v2k \
+   vcs -full64 -sverilog +define+DG_SIM +define+HW_VP +v2k \
        -timescale=1ns/1ps \
        -debug_access+all -kdb -lca \
        $CM $CM_COND -cm_hier "$OUTD/cov.cfg" -cm_dir "$OUTD/simv.vdb" \
@@ -103,7 +103,7 @@ case "$1" in
          echo "no $OUTD/$TOPN.fsdb, run sim first"; exit 1
       fi
       shift $(( $# >= 2 ? 2 : 1 ))
-      exec verdi -sverilog -f "$OUTD/filelist.f" -top "$TOPN" \
+      exec verdi -sverilog +define+DG_SIM +define+HW_VP -f "$OUTD/filelist.f" -top "$TOPN" \
            -ssf "$OUTD/$TOPN.fsdb" "$@"
       ;;
    cov)

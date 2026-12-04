@@ -373,7 +373,7 @@ Toggle wdata [3] "logic wdata[8:0]"
 Toggle wr  "logic wr"
 
 CHECKSUM: "3097392289 3076331884"
-MODULE: sync_2dff ( parameter WIDTH=32,RST_VAL=0,STAGES=3 ) 
+MODULE: sync_2dff ( parameter WIDTH=32,STAGES=3 ) 
 Toggle d [3:1] "logic d[31:0]"
 Toggle q [3:1] "logic q[31:0]"
 Toggle s1 [3:1] "logic s1[31:0]"
@@ -381,19 +381,19 @@ Toggle s2 [3:1] "logic s2[31:0]"
 Toggle s3 [3:1] "logic s3[31:0]"
 
 CHECKSUM: "3282229299 655645920"
-MODULE: sync_dff ( parameter WIDTH=2,RST_VAL=0 ) 
+MODULE: sync_dff ( parameter WIDTH=2 ) 
 Toggle d [0] "logic d[1:0]"
 Toggle q [0] "logic q[1:0]"
 
 CHECKSUM: "3282229299 885314655"
-MODULE: sync_dff ( parameter WIDTH=32,RST_VAL=0 ) 
+MODULE: sync_dff ( parameter WIDTH=32 ) 
 Toggle d [10:9] "logic d[31:0]"
 Toggle d [31:17] "logic d[31:0]"
 Toggle q [10:9] "logic q[31:0]"
 Toggle q [31:17] "logic q[31:0]"
 
 CHECKSUM: "3282229299 24372897"
-MODULE: sync_dff ( parameter WIDTH=9,RST_VAL=0 ) 
+MODULE: sync_dff ( parameter WIDTH=9 ) 
 Toggle d [3] "logic d[8:0]"
 Toggle q [3] "logic q[8:0]"
 

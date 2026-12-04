@@ -8,9 +8,11 @@
 //   系统 NIC 从端 → 1MB SRAM 宏的 FuSa 控制器 (详见 doc/design_spec.md):
 //   AXI4 256bit 从口 + (137,128)×2 SECDED 数据面 + 规则 23 双域寄存器面 +
 //   初始化引擎 (TI 式) + 独占访问监视器。
-//   运行时 BYPASS (CFG_CTRL[1], keyed, 复位 0): ECC+RMW 全旁路, 部分写
-//   bw 字节使能直写; 模式在初始化前一次配置 (运行期不切换), 写后 core
-//   自动全片重扫生效, 误翻必经破坏性重扫显性可见 (格式不混存)。
+//   运行时 ECC/BYPASS (CFG_CTRL[3:0] 4bit 码字, keyed, 复位 0000 = bypass):
+//   ECC+RMW 全旁路时部分写 bw 字节使能直写. v4.5: 码字写入即生效, 硬件
+//   从不自动扫片 —— ECC 使能/扫零/模式切换全部由 SW 在 TCM/BROM 中执行
+//   (FuSa: 0x1AF → poll STA_INIT DONE → 使用; 切换窗口内 SRAM 排他访问
+//   由软件保证, §4.1 软件契约)。
 //
 //   双时钟域: mbus (SW 寄存器面) + axi_clk (AXI 从口/引擎/宏, 单功能域).
 //   全部 CDC / 寄存器 / 事件粘滞捕获收编在 u_axi2sram_ctrl_regfile 内
@@ -93,6 +95,13 @@ module axi2sram_ctrl_top #(
    output logic            axi_rlast,
    output logic [USERW-1:0] axi_ruser,
 
+   // ---------------- SRAM 可访问指示 (axi_clk 域, 电平, v4.5) ----------
+   // = !(扫片挂起 || 扫片中 || 数据面冻结), core 寄存输出无毛刺. v4.5 起
+   // 硬件不自动扫片: 复位释放后下一拍即为 1 (bypass 默认可直接用);
+   // SW 触发 INIT_REQ 扫片期间为 0, 扫完回 1. 注意: 扫片由 RV 软件触发,
+   // 本信号**不得**再用作 RV 复位释放门控 (会在 SW 扫片时复位 RV 自己).
+   output logic            oc_sram_rdy_o,
+
    // ---------------- ESM (双轨, mbus 域) ----------------
    output logic            esm_err,
    output logic            esm_err_n,
@@ -122,7 +131,7 @@ module axi2sram_ctrl_top #(
    //--------------------------------------------------------------------------
    // 域内连线
    //--------------------------------------------------------------------------
-   logic        axi_rstn_s;   // axi 域同步后复位 (rst_sync 输出, 给引擎)
+   logic        axi_rstn_s;   // axi 域同步后复位 (fusa_rst_sync 输出, 给引擎)
    logic        axi_reg_rstn; // regfile axi 域复位 (mbus_rstn 同步, 故障保留)
    logic        mon_en;
    logic        inj1_on;
@@ -133,6 +142,7 @@ module axi2sram_ctrl_top #(
    logic        bypass;
    logic        init_busy;
    logic        init_done;
+   logic        sram_rdy;      // v4.5: core SRAM 可访问指示 (寄存)
    logic        excl_set;
    logic        cerr;
    logic        derr;
@@ -148,25 +158,19 @@ module axi2sram_ctrl_top #(
    logic [LAW-1:0] lat_line;
 
    //--------------------------------------------------------------------------
-   // axi 域复位同步 (规则 26): 复位同步收编在 top, 下层不再自行例化 rst_sync.
+   // axi 域复位同步 (规则 26): 复位同步收编在 top, 下层不再自行例化 fusa_rst_sync.
    //   u_axi_rst    : axi_rstn 同步到 axi_clk -> axi_rstn_s, 给 core/macro 引擎
    //   u_axi_reg_rst: mbus_rstn 同步到 axi_clk -> axi_reg_rstn, 给 regfile
    //                  axi 域 (故障保留: axi 域单独复位时 sticky/影子不清)
    //--------------------------------------------------------------------------
-   rst_sync #(
-      .SYNC_LVL_NUM(2   ),
-      .DEF_VAL     (1'b0)
-   ) u_axi_rst (
+   fusa_rst_sync u_axi_rst (
       .clk      (axi_clk   ),
       .rstn     (axi_rstn  ),
       .scan_mode(scan_mode ),
       .rstn_s   (axi_rstn_s)
    );
 
-   rst_sync #(
-      .SYNC_LVL_NUM(2   ),
-      .DEF_VAL     (1'b0)
-   ) u_axi_reg_rst (
+   fusa_rst_sync u_axi_reg_rst (
       .clk      (axi_clk     ),
       .rstn     (mbus_rstn   ),
       .scan_mode(scan_mode   ),
@@ -248,6 +252,7 @@ module axi2sram_ctrl_top #(
       .dp_test   (dp_test                ),
       .init_busy (init_busy              ),
       .init_done (init_done              ),
+      .sram_rdy  (sram_rdy               ),
       .excl_set  (excl_set               ),
       .dp_fsm    (dp_fsm                 ),
       .dp_cmdq   (dp_cmdq                ),
@@ -328,5 +333,8 @@ module axi2sram_ctrl_top #(
       .lat_syn (lat_syn  ),
       .lat_line(lat_line )
    );
+
+   // SRAM 可访问指示 (core rdy_q 寄存器直出, 无组合逻辑)
+   assign oc_sram_rdy_o = sram_rdy;
 
 endmodule

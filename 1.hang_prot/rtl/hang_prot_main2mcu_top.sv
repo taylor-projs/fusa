@@ -219,27 +219,21 @@ module hang_prot_main2mcu_top #(
     logic sk_fault_n_i;
 
     //--------------------------------------------------------------------------
-    // aclk 域复位同步 (规则 26): 复位同步收编在 top, 下层不再自行例化 rst_sync.
+    // aclk 域复位同步 (规则 26): 复位同步收编在 top, 下层不再自行例化 fusa_rst_sync.
     //   u_aclk_rst    : rstn 同步到 ia_bus_aclk -> aclk_rstn, 给 core/bdry_in/wskid
     //   u_aclk_reg_rst: mbus_rstn 同步到 ia_bus_aclk -> aclk_reg_rstn, 给 regfile
     //                   aclk 域 (故障保留: aclk 域单独复位时 sticky/影子不清)
     //--------------------------------------------------------------------------
     logic aclk_rstn;
     logic aclk_reg_rstn;
-    rst_sync #(
-       .SYNC_LVL_NUM(3   ),
-       .DEF_VAL     (1'b0)
-    ) u_aclk_rst (
+    fusa_rst_sync u_aclk_rst (
        .clk      (ia_bus_aclk),
        .rstn     (rstn       ),
        .scan_mode(scan_mode  ),
        .rstn_s   (aclk_rstn  )
     );
 
-    rst_sync #(
-       .SYNC_LVL_NUM(3   ),
-       .DEF_VAL     (1'b0)
-    ) u_aclk_reg_rst (
+    fusa_rst_sync u_aclk_reg_rst (
        .clk      (ia_bus_aclk  ),
        .rstn     (mbus_rstn    ),
        .scan_mode(scan_mode    ),

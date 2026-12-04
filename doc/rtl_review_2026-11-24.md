@@ -76,14 +76,14 @@
 
 - parity: `2.parity/rtl/edc_regfile.sv:204-210` — `u_rst_sync.scan_mode = 1'b0`。
 - cmm: `5.cmm/rtl/cmm_top.sv:89-154` — 用 `sync_2dff` 而非 `rst_sync`,无 scan_mode 端口。
-- common_modules: `rst_sync` ASIC 分支仅支持 2 级释放,`SYNC_LVL_NUM=3` 时 elaboration `$error` 直接建不起来(`common_modules/rst_sync.sv:76-89`)。
+- common_modules: `rst_sync` ASIC 分支仅支持 2 级释放,`SYNC_LVL_NUM=3` 时 elaboration `$error` 直接建不起来(`common_modules/rtl/rst_sync.sv:76-89`)。
 
 ### 🟠 S6. Q/Q_n 自愈不完整 / W1C 抹掉自愈事件(违反规则 12)
 
 - ia_bus_timeout: 失配只报错,**不清 0 自愈**、不复贴副本(`3.ia_bus_timeout/rtl/ia_bus_timeo_mon.sv:488-592`)。
 - apb2mbus: watchdog `h_dup` 失配与 ACK 同拍被 `!rdy` 压制,完整性告警整拍丢失(`6.apb2mbus/rtl/apb2mbus.sv:315,345-371`)。
 - cmm: `freq_deb/psc_deb/never_deb/aw_run/aw_hold` **根本没有** Q/Q_n 副本(`5.cmm/rtl/cmm_core.sv:239-251,403-425`)。
-- common_modules: `reg_wrap`/`reg_wrap_secded` 的 W1C 可把「应自愈到 SET」的双轨失配抹成清态(`common_modules/reg_wrap.sv:113-121`)。
+- common_modules: `reg_wrap`/`reg_wrap_secded` 的 W1C 可把「应自愈到 SET」的双轨失配抹成清态(`common_modules/rtl/reg_wrap.sv:113-121`)。
 
 ---
 
@@ -161,9 +161,9 @@
 
 ### common_modules(5,基础单元,波及全仓)
 
-1. 🔴 **`ASIC_SYNCELL` 分支不实现 `RST_VAL`**: 每 bit 同宏、只接 `.RN(rstn)`,混合复位值(如 `4'b1010` rail)在硬单元下无法实现 → 复位期 rail 非互补误触发。`common_modules/sync_2dff.sv:73-90`
+1. 🔴 **`ASIC_SYNCELL` 分支不实现 `RST_VAL`**: 每 bit 同宏、只接 `.RN(rstn)`,混合复位值(如 `4'b1010` rail)在硬单元下无法实现 → 复位期 rail 非互补误触发。`common_modules/rtl/sync_2dff.sv:73-90`
 2. 🔴 **缩短 SECDED 非法 syndrome 重算 ECC 掩盖损坏**: `W<32` 时指向不存在位号的 syndrome 被判可纠,随后用损坏数据重算 ECC、清 syndrome → 数据仍错但无检出。`common_modules/reg_wrap_secded.sv:138-199`
-3. 🟠 **参数护栏被 `translate_off` 从综合移除**: 不支持的配置(如 `rst_sync ASIC+SYNC_LVL_NUM=3`、`reg_wrap_secded W>32`)综合时不报错。`common_modules/rst_sync.sv:76-89`
+3. 🟠 **参数护栏被 `translate_off` 从综合移除**: 不支持的配置(如 `rst_sync ASIC+SYNC_LVL_NUM=3`、`reg_wrap_secded W>32`)综合时不报错。`common_modules/rtl/rst_sync.sv:76-89`
 4. 🟠 W1C 可完全压制可纠 SECDED 的 `flt` 上报(纠错边沿同时清 flt,源被消掉不再重报)。`common_modules/reg_wrap_secded.sv:177-210`
 5. 🟠 W1C 抹掉双轨失配自愈事件(见 S6)。
 

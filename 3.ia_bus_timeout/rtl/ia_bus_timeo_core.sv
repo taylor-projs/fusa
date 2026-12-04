@@ -25,7 +25,7 @@
 //
 //   复位: mbus_rstn (mbus_clk 域) 与 axi_rstn (axi_clk 域) 必须在系统
 //   级同时断言 (CDC 握手对齐, 见 regfile 头注释); 均为异步低有效。
-//   mbus_rstn 裸用; axi_rstn 在本顶层经 rst_sync 生成 axi_rstn_s, 同时
+//   mbus_rstn 裸用; axi_rstn 在本顶层经 fusa_rst_sync 生成 axi_rstn_s, 同时
 //   下发 regfile 功能域与 mon (规则 26), scan_mode 为 DFT 旁路。
 //============================================================================
 module ia_bus_timeo_core #(
@@ -93,27 +93,21 @@ module ia_bus_timeo_core #(
     logic [6:0]               fu_src;
 
     //--------------------------------------------------------------------------
-    // axi_clk 域复位同步 (规则 26): 复位同步收编在 top, 下层不再自行例化 rst_sync.
+    // axi_clk 域复位同步 (规则 26): 复位同步收编在 top, 下层不再自行例化 fusa_rst_sync.
     //   u_axi_rst    : axi_rstn 同步到 axi_clk -> axi_rstn_s, 给 mon
     //   u_axi_reg_rst: mbus_rstn 同步到 axi_clk -> axi_reg_rstn, 给 regfile
     //                  axi 域 (故障保留: axi 域单独复位时 sticky/影子不清)
     //--------------------------------------------------------------------------
     logic axi_rstn_s;
     logic axi_reg_rstn;
-    rst_sync #(
-       .SYNC_LVL_NUM(3   ),
-       .DEF_VAL     (1'b0)
-    ) u_axi_rst (
+    fusa_rst_sync u_axi_rst (
        .clk      (axi_clk   ),
        .rstn     (axi_rstn  ),
        .scan_mode(scan_mode ),
        .rstn_s   (axi_rstn_s)
     );
 
-    rst_sync #(
-       .SYNC_LVL_NUM(3   ),
-       .DEF_VAL     (1'b0)
-    ) u_axi_reg_rst (
+    fusa_rst_sync u_axi_reg_rst (
        .clk      (axi_clk     ),
        .rstn     (mbus_rstn   ),
        .scan_mode(scan_mode   ),

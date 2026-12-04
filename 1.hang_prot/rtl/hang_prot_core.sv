@@ -180,7 +180,7 @@ module hang_prot_core #(
 
     // Reset is synchronized at the design top (rule 26): `rstn` here is the
     // already-synchronized aclk release; this module uses it directly in the
-    // always_ff sensitivity lists (no internal rst_sync).
+    // always_ff sensitivity lists (no internal fusa_rst_sync).
 
     //--------------------------------------------------------------------------
     // 寄存器记录 (GRLIB two-process: r = 现态, rin = 输入, v = 次态)

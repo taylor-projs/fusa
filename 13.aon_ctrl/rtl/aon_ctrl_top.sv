@@ -46,10 +46,7 @@ module aon_ctrl_top #(
    //--------------------------------------------------------------------------
 
    // reset sync
-   rst_sync #(
-      .SYNC_LVL_NUM(2   ),
-      .DEF_VAL     (1'b0)
-   ) u_axi_rst (
+   fusa_rst_sync u_axi_rst (
       .clk      (apb_clk   ),
       .rstn     (npor      ),
       .scan_mode(scan_mode ),

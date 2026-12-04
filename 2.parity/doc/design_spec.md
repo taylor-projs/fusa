@@ -100,8 +100,8 @@
 | `rtl/edc_chk_req.sv` | AW / W / AR 请求通道 tap 检查器（13 站点，零延迟挂线） |
 | `rtl/edc_chk_rsp.sv` | B / R 响应通道 tap 检查器（5 站点，零延迟挂线） |
 | `rtl/edc_regfile.sv` | 双时钟域寄存器文件（mbus 24MHz + mod_clk=axi_clk；cfg + sta + RW1C + 命令 toggle），mod 域复位由 `edc_core` 下发 |
-| `$ROOT/../common_modules/reg_wrap.sv` | 寄存器奇偶保护单元（存储 + 偶校验 + 自测注错 + 自愈粘滞） |
-| `rtl/edc_core.sv` | 单 AXI 接口旁路 IP：edc_regfile + CDC + 双 rst_sync 复位收编 + GEN/CHK 引擎按 SIDE 装配 + ESM（SIDE 参数：0=NIC 入口 1=NIC 出口 2=观测） |
+| `$ROOT/../common_modules/rtl/reg_wrap.sv` | 寄存器奇偶保护单元（存储 + 偶校验 + 自测注错 + 自愈粘滞） |
+| `rtl/edc_core.sv` | 单 AXI 接口旁路 IP：edc_regfile + CDC + 双 fusa_rst_sync 复位收编 + GEN/CHK 引擎按 SIDE 装配 + ESM（SIDE 参数：0=NIC 入口 1=NIC 出口 2=观测） |
 | `$ROOT/../6.apb2mbus/rtl/apb2mbus.sv` | APB3 → mbus 桥（含 APB ↔ 24MHz 异步握手，统一引用 6.apb2mbus） |
 | `rtl/edc_top.sv` | fault 聚合器（独立 mbus 叶端：per-core sticky/RAW + 输入轨互补校验 + ESM 双轨） |
 | `doc/edc_regfile.md` | apb2mbus 交互时序图 + edc_regfile 寄存器逐条说明 |
@@ -319,8 +319,8 @@ rdat 2FF (s1/s2) -> prdata
   `u_axi_rst` 将 `axi_rstn` 同步到 `axi_clk` 得到 `axi_rstn_s`，供 CHK
   站点引擎复位；`u_mod_rst` 将 `mbus_rstn` 同步到 `axi_clk` 得到
   `mod_rstn_s`，经 regfile 的 `mod_rstn` 端口下发（故障保留，见 §8.5）。
-  `scan_mode` 在本叶顶层对外，旁路两路 `rst_sync`；下层不再自行例化
-  `rst_sync`。
+  `scan_mode` 在本叶顶层对外，旁路两路 `fusa_rst_sync`；下层不再自行例化
+  `fusa_rst_sync`。
 
 ### 8.1 寄存器映射（每实例 256B，位于 edc_regfile）
 
@@ -401,7 +401,7 @@ cdc_busy = (req_t != ack_s2)
 ### 8.5 复位语义（FuSa 关键）
 
 - **复位同步收编在 `edc_core` 叶顶层**（规则 26），下层不再自行例化
-  `rst_sync`；`scan_mode` 在本顶层对外，供 DFT 同时旁路两路复位同步器；
+  `fusa_rst_sync`；`scan_mode` 在本顶层对外，供 DFT 同时旁路两路复位同步器；
 - **mbus 域**寄存器直接复位于 `mbus_rstn`，不在 mbus_clk 域做复位同步；
 - **CHK 站点引擎**复位于 `u_axi_rst` 的输出 `axi_rstn_s`
   （`axi_rstn → axi_clk`，异步断言/同步释放）；

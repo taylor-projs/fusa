@@ -157,6 +157,7 @@ module tb_axi2sram_perf;
       .axi_rresp      (axi_rresp      ),
       .axi_rlast      (axi_rlast      ),
       .axi_ruser      (axi_ruser      ),
+      .oc_sram_rdy_o(),
       .esm_err        (esm_err        ),
       .esm_err_n      (esm_err_n      ),
       .esm_fault      (esm_fault      ),
@@ -652,13 +653,11 @@ module tb_axi2sram_perf;
       int k;
       logic [31:0] x;
       begin
-         k = 0;
+         // v4.5: 硬件从不自动扫片 -> 复位后 busy=0 / done=0, 立即可访问
+         //   (内容未定义; 调用方随后按 SW 规程 set_bypass(0) 刷 ECC)
+         repeat (30) @(negedge clk);
          mbus_rd(RA_INIT, x);
-         while (((x[1] !== 1'b1) || (x[0] !== 1'b0)) && (k < 300000)) begin
-            k = k + 1;
-            mbus_rd(RA_INIT, x);
-         end
-         ck((x[1] === 1'b1) && (x[0] === 1'b0), "init engine done");
+         ck(x[1:0] === 2'b00, "no HW auto init after reset (busy=0 done=0)");
          refmem.delete();
       end
    endtask
@@ -1214,6 +1213,7 @@ module tb_axi2sram_perf;
          mbus_rstn = 1'b1;
          axi_rstn  = 1'b1;
          wait_init();
+         set_bypass(1'b0);
       end
    endtask
 
@@ -1221,18 +1221,21 @@ module tb_axi2sram_perf;
       logic [31:0] x;
       int k;
       begin
-         mbus_wr(RA_CTRL, en ? 32'h0000_00A2 : 32'h0000_00A0);
+         // v4.5 SW 规程: 模式写 + INIT_REQ 同一条命令; 本 phase 以"干净阵列"
+         //   为前提, 故两个方向都显式扫片 (纯切换不扫的路径由主 TB T16 覆盖)
+         mbus_wr(RA_CTRL, en ? 32'h0000_01A0 : 32'h0000_01AF);
          cmd_wait();
          repeat (40) @(negedge axi_clk);
          k = 0;
          mbus_rd(RA_INIT, x);
-         while ((x[0] !== 1'b0) && (k < 300000)) begin
+         while (((x[1] !== 1'b1) || (x[0] !== 1'b0)) && (k < 300000)) begin
             k = k + 1;
             mbus_rd(RA_INIT, x);
          end
-         ck(x[0] === 1'b0, "bypass resweep finished");
+         ck(x[1:0] === 2'b10, "SW sweep done");
+         repeat (8) @(negedge axi_clk);
          mbus_rd(RA_CTRL, x);
-         ck(x[1] === en, "CFG_CTRL BYPASS readback");
+         ck(x[3:0] === (en ? 4'h0 : 4'hF), "CFG_CTRL ECC code readback");
          refmem.delete();
       end
    endtask
@@ -1989,6 +1992,7 @@ module tb_axi2sram_perf;
       run_check = 1'b1;
       wait_init();
       mon_en = 1'b1;
+      set_bypass(1'b0);                       // v4.3 复位默认 BYPASS=1, 回到 FuSa 基线
       pf_rlo = DEPTH / 2;
       pf_wlo = 0;
       $display("== config: DEPTH=%0d AXI_HP=%0d MBUS_HP=%0d (axi_clk period %0d ns) ==",

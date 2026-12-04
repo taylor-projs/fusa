@@ -24,7 +24,7 @@
 //   dup_ctrl_regfile 文件头与 doc/design_spec.md §4.
 //
 //   时钟域: mbus (clk, SW 寄存器面) + mod_clk (err 捕获/影子域). mbus 域
-//   rstn 裸用不做同步; mod 域复位 = mbus_rstn 在本顶层经 rst_sync 对齐
+//   rstn 裸用不做同步; mod 域复位 = mbus_rstn 在本顶层经 fusa_rst_sync 对齐
 //   mod_clk, 同步后的 mod_rstn_s 下发 regfile (故障保留, scan_mode DFT 旁路,
 //   规则 26).
 //
@@ -71,10 +71,7 @@ module dup_ctrl_top #(
    //--------------------------------------------------------------------------
    logic mod_rstn_s;
 
-   rst_sync #(
-      .SYNC_LVL_NUM(2   ),
-      .DEF_VAL     (1'b0)
-   ) u_mod_rst (
+   fusa_rst_sync u_mod_rst (
       .clk      (mod_clk   ),
       .rstn     (rstn      ),
       .scan_mode(scan_mode ),

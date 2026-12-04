@@ -73,11 +73,15 @@
 //   读发起拍登记 (EXOKAY), 独占写首拍评估 (pass=EXOKAY+写入, fail=
 //   OKAY+不写), 任何写落监视器行即清; 失败独占写不改监视器。
 //
-//   运行时 BYPASS (CFG_CTRL[1], keyed, 复位 0=FuSa): bypass=1 时 ECC
-//   与 RMW 全部旁路 (部分写 bw 直写 1 拍/行, 编/译码与事件面静默),
-//   协议面不变。部署契约: 模式在初始化之前一次确定, 运行期不切换;
-//   数据面以扫片时捕获的 byp_swp 为权威, 检测影子不等即自动全片重初始
-//   化 + busy 显性 (码字/裸数据不可混存)。
+//   运行时 ECC/BYPASS (CFG_CTRL[3:0] 4bit 码字, keyed, v4.5): 复位 0000 =
+//   ECC 关 = bypass, 1111 = ECC 开 (FuSa)。bypass=1 时 ECC 与 RMW 全部旁路
+//   (部分写 bw 直写 1 拍/行, 编/译码与事件面静默), 协议面不变。
+//   **硬件从不自动扫片** (复位后不扫, 模式切换也不扫): 扫片 (全片写零,
+//   按当前模式编码) 只由 SW 的 INIT_REQ 触发; 模式位写入即生效 (byp_swp
+//   逐拍跟随 bypass)。SW 契约: 切换模式/扫片期间保证无其他主机访问
+//   SRAM; 非 FuSa→FuSa 须 "写 1111 → INIT_REQ → poll STA_INIT DONE" 后
+//   才可使用; FuSa→非 FuSa 写 0000 即可直接使用 (码字布局 {h,p,d} 的
+//   数据场即原数据, 旁路读不丢内容)。
 // ============================================================================
 module axi2sram_ctrl_core #(
    parameter integer SIDW  = 4 ,                // AXI ID 位宽
@@ -90,13 +94,14 @@ module axi2sram_ctrl_core #(
 
    // ---------------- cfg (regfile 影子解码, 同域) ----------------
    input  logic            mon_en,       // 监控使能 (wrapper ECC 事件上报门控)
-   input  logic            init_req,     // keyed SW 重扫, 1 拍脉冲
-   input  logic            bypass,       // 运行时 ECC+RMW 旁路 (CFG_CTRL[1] 影子)
+   input  logic            init_req,     // keyed SW 扫片请求, 1 拍脉冲 (唯一扫片触发源)
+   input  logic            bypass,       // 运行时 ECC+RMW 旁路 (CFG_CTRL[3:0] 码字影子, 即时生效)
    input  logic            dp_test,      // keyed 数据面防护自检 (1 拍脉冲, 非侵入, CFG_REGST[6])
 
    // ---------------- status (引擎自有, 送 regfile 显示) ----------------
    output logic            init_busy,    // 初始化进行中/挂起 (门控 AXI 接受)
    output logic            init_done,    // 首次扫片完成粘滞 (复位清)
+   output logic            sram_rdy,     // v4.5: SRAM 可访问 (未扫片/未挂起/未冻结; 寄存输出无毛刺)
    output logic            excl_set,     // 独占监视器有效
    output logic            dp_fsm,       // 数据面防护事件: FSM 非法态 (1 拍脉冲)
    output logic            dp_cmdq,      // 数据面防护事件: 命令字奇偶错 (1 拍脉冲)
@@ -254,10 +259,11 @@ module axi2sram_ctrl_core #(
 
    typedef struct packed {
       state_e           st;
-      logic             init_pend;       // 扫片请求挂起 (复位 1 = 自动初始化)
+      logic             init_pend;       // 扫片请求挂起 (v4.5 复位 0: 硬件不自动扫片)
       logic [LAW-1:0]   init_i;          // 扫片行计数
-      logic             byp_swp;         // 当前/上次扫片所用模式 (数据面权威)
-      logic             init_done_st;    // 首次扫片完成粘滞
+      logic             byp_swp;         // 数据面格式 (逐拍跟随 bypass, 寄存一拍)
+      logic             init_done_st;    // 最近一次 SW 扫片完成 (INIT_REQ 清 / 扫完置 / 复位 0)
+      logic             rdy_q;           // SRAM 可访问 (寄存: !扫片 && !挂起 && !冻结)
       logic             ex_v;            // 独占监视器有效
       logic [SIDW-1:0]  ex_id;
       logic [LAW-1:0]   ex_line;
@@ -293,10 +299,11 @@ module axi2sram_ctrl_core #(
 
    localparam reg_t REG_RST = '{
       st          : S_IDLE,
-      init_pend   : 1'b1,
+      init_pend   : 1'b0,
       init_i      : {LAW{1'b0}},
-      byp_swp     : 1'b0,
+      byp_swp     : 1'b1,               // v4.3: 复位默认裸数据格式 (与 BYPASS 复位 1 对齐)
       init_done_st: 1'b0,
+      rdy_q       : 1'b0,
       ex_v        : 1'b0,
       ex_id       : {SIDW{1'b0}},
       ex_line     : {LAW{1'b0}},
@@ -650,10 +657,13 @@ module axi2sram_ctrl_core #(
                    axi_arlock ? RESP_EXOKAY : RESP_OKAY};
       end
 
-      // ---- init 请求锁存 + BYPASS 配置生效/误翻守卫 (均伴随全片重扫;
-      //      busy 随 pend 升起, 在途命令以旧模式完成后被重扫覆盖) ----
-      if (init_req || (bypass != r.byp_swp)) begin
-         v.init_pend = 1'b1;
+      // ---- 模式即时生效 + SW 扫片请求 (v4.5: 硬件从不自动扫片) ----
+      //   byp_swp 逐拍跟随 bypass 影子 (写入下一拍生效); 切换期间的
+      //   访问由 SW 契约排除。INIT_REQ 挂起扫片并清 DONE (扫完再置)。
+      v.byp_swp = bypass;
+      if (init_req) begin
+         v.init_pend    = 1'b1;
+         v.init_done_st = 1'b0;
       end
 
       // ---- rskip 发起门: ff 粗门 + 占用镜像加计在途将落推入再减本拍
@@ -833,9 +843,9 @@ module axi2sram_ctrl_core #(
          m_wdata_c = 256'b0;
          if (r.init_i == LINE_MAX) begin
             v.st           = S_IDLE;
-            v.init_pend    = init_req || (bypass != r.byp_swp);
-            //                              期间新到请求/模式切换继续挂起重扫
-            v.init_done_st = 1'b1;
+            v.init_pend    = init_req;
+            //                              期间新到 INIT_REQ 继续挂起重扫
+            v.init_done_st = !init_req;   // 扫完置 DONE (同拍新请求则保持 0)
             v.ex_v         = 1'b0;        // 全片被写, 监视器清
          end else begin
             v.init_i = r.init_i + {{(LAW-1){1'b0}}, 1'b1};
@@ -1048,6 +1058,9 @@ module axi2sram_ctrl_core #(
       v.rskip_cnt = r.rskip_cnt + {{RSKIP_M{1'b0}}, rs_push}
                                 - {{RSKIP_M{1'b0}}, pop_now};
 
+      // ---- SRAM 可访问指示 (v4.5): 由次态寄存, 输出无组合毛刺 ----
+      v.rdy_q = !(v.init_pend || (v.st == S_INIT) || v.dp_fault);
+
       rin = v;
    end
 
@@ -1065,6 +1078,8 @@ module axi2sram_ctrl_core #(
    //--------------------------------------------------------------------------
    // 输出引出 (assign 从记录/组合引出)
    //--------------------------------------------------------------------------
+   // 注: awready/arready 不加 rstn 门 —— AXI 规定复位期 master 必须 VALID=0,
+   //     READY 为 don't-care (不会发生握手); 加门只会多一级无意义组合.
    assign axi_awready = awready_c;
    assign axi_wready  = !wskip_ff;
    assign axi_arready = arready_c;
@@ -1090,6 +1105,7 @@ module axi2sram_ctrl_core #(
 
    assign init_busy = busy_l;
    assign init_done = r.init_done_st;
+   assign sram_rdy  = r.rdy_q;
    assign excl_set  = r.ex_v;
 
 endmodule

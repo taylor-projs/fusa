@@ -15,8 +15,8 @@ fault_inject 门控 + OR + `CNT[4:0]` 滤波计数器 `filt(&cnt)` + DFF 锁存�
 
 ### 滤波计数器（规格语义）
 
-两轨各自经 **rst_sync wrapper**（复位同步器：**异步断言 / 2FF 释放**——
-轨即复位，复位入口语义）后做**异或**：XOR=1 再经第二级 rst_sync
+两轨各自经 **fusa_rst_sync wrapper**（复位同步器：**异步断言 / 2FF 释放**——
+轨即复位，复位入口语义）后做**异或**：XOR=1 再经第二级 fusa_rst_sync
 （u_rst_pair）释放计数器自由递增，计到**全 1**（`5'h1F`）后停止计数；
 计数器全 1 即产生 `esm_err`。即分歧需连续 **32 个采样拍**（+pair
 2FF 释放；若分歧由对侧轨上升建立，再加该轨 2FF）才告警；短于窗口的
@@ -25,12 +25,12 @@ fault_inject 门控 + OR + `CNT[4:0]` 滤波计数器 `filt(&cnt)` + DFF 锁存�
 短毛刺不累积）。
 
 **复位域（规格）**：
-- 两轨同步器采用 **rst_sync wrapper**（复位同步器：异步断言 / 2FF 释放，
+- 两轨同步器采用 **fusa_rst_sync wrapper**（复位同步器：异步断言 / 2FF 释放，
   标准例化单元，ASIC/FPGA 分支与 sync_2dff 同款）。轨即复位：轨下落 →
   p_s/m_s 立即断言（零延迟），轨上升 → 2FF 对齐释放。同步 FF 的复位取
   **轨自身**而非 `mbus_rstn`——mbus 复位期间监控器仍在岗（fail-visible）；
 - **counter 以及 counter-expire 之后的 err 寄存器不用 mbus_rstn**：其异步
-  复位 = 原始异或 `rstn_pair = p_s ^ m_s` 再经一级 rst_sync（u_rst_pair）
+  复位 = 原始异或 `rstn_pair = p_s ^ m_s` 再经一级 fusa_rst_sync（u_rst_pair）
   得到的 `rstn_pair_s`——两轨一致（XOR=0）时 pair 同步器输出**异步断言**，
   即时清零 counter 和 err（零延迟去抖）；分歧（XOR=1）时经 **2FF 释放**
   计数，计数域复位释放永远时钟对齐（p_s/m_s 断言是异步的，正是这一级
@@ -74,20 +74,20 @@ ISO 26262 角度：
 ## 3. 结构
 
 ```
-reset_p -------------> rst_sync --> p_s --+   rstn_pair (raw XOR)
-                                          XOR|--------> rst_sync --------> rstn_pair_s
-reset_m --[XOR FI]----> rst_sync --> m_s --+  (异步断言,      (分歧=2FF释放,        |
-                                              释放=2FF)        一致=异步清零)        |
-                                                             CNT[4:0] / err <--------+---> esm_err (+_n)
+reset_p -------------> fusa_rst_sync --> p_s --+   rstn_pair (raw XOR)
+                                               XOR|--------> fusa_rst_sync --------> rstn_pair_s
+reset_m --[XOR FI]----> fusa_rst_sync --> m_s --+  (异步断言,      (分歧=2FF释放,        |
+                                                   释放=2FF)        一致=异步清零)        |
+                                                                  CNT[4:0] / err <--------+---> esm_err (+_n)
                                             div_a/div_b -----------------------> EV.DA/EV.DB/EV.ERR (mbus 域粘滞)
 ```
 
 - 复位域：轨同步 FF 复位 = **轨自身**（监控器不随 mbus_rstn 静默）；counter
   与 counter-expire 后的 err 寄存器复位 = `rstn_pair_s`（原始异或再经
-  rst_sync：一致即时异步清零，分歧 2FF 释放，见第 1 节）。
+  fusa_rst_sync：一致即时异步清零，分歧 2FF 释放，见第 1 节）。
 - 双轨计数器（`cnt` + 反相副本 `cnt_n`，fire = a|b|dup，永不迟到 —— cmm
   看门狗同款）；err / EV sticky 均带反相冗余（SEU 清零自愈回置位）。
-- `rst_sync` 输出 = p 轨 rst_sync wrapper 的输出 p_s（异步断言 / 2FF 释放）
+- `rst_sync` 输出 = p 轨 fusa_rst_sync wrapper 的输出 p_s（异步断言 / 2FF 释放）
   ——本身就是标准复位入口单元，释放沿 recovery-clean，下游直接使用；
   监控滤波不在该路径上（滤波只作用于告警判定）。
 
@@ -109,8 +109,8 @@ reset_m --[XOR FI]----> rst_sync --> m_s --+  (异步断言,      (分歧=2FF释
 | reset_p, reset_m | in | 被监控的同向复制复位轨（异步，低有效） |
 | esm_err / _n | out | 分歧告警（高有效，活式：恢复一致自动清 0）+ 反相轨 |
 | reg_par_fault / _n | out | 寄存器奇偶/命令奇偶完整性事件 |
-| rst_sync | out | p 轨经 rst_sync（复位同步器：异步断言/2FF 释放）后的输出，下游复位入口直接使用；同步 FF 复位 = 轨自身 |
-| scan_mode | in | DFT：1 = 监控器收拢到单一控制点 reset_p——rst_sync 单元输出 mux 选原始轨、m_g 强制随 p（分歧恒 0，输出静默）、pair XOR 重定义为 reset_p（viol 域复位经主输入直接可控、不经 2FF）；同步 FF 照常挂链，监控功能在 scan 下无定义 |
+| rst_sync | out | p 轨经 fusa_rst_sync（复位同步器：异步断言/2FF 释放）后的输出，下游复位入口直接使用；同步 FF 复位 = 轨自身 |
+| scan_mode | in | DFT：1 = 监控器收拢到单一控制点 reset_p——fusa_rst_sync 单元输出 mux 选原始轨、m_g 强制随 p（分歧恒 0，输出静默）、pair XOR 重定义为 reset_p（viol 域复位经主输入直接可控、不经 2FF）；同步 FF 照常挂链，监控功能在 scan 下无定义 |
 
 ## 5. 寄存器详细说明
 
@@ -241,8 +241,7 @@ INJ 与 PASS 可同拍复合。
 | WKEY | 4'h5 | keyed 寄存器键值 |
 | IDX | 0 | mbus 实例号（addr[15:8]） |
 | SAT_VAL（内部常量） | 5'h1F | 计数全 1 饱和值（滤波窗口 = 32 采样拍，规格固定，不可配） |
-| rst_sync.SYNC_LVL_NUM（例化单元） | 2 | 复位同步器级数（≥2：一级亚稳吸收 + 一级解析），本设计三处例化均为 2 |
-| rst_sync.DEF_VAL（例化单元） | 1'b0 | 断言期间输出值（低有效复位；释放值 = ~DEF_VAL） |
+| fusa_rst_sync 同步级数（例化单元，固定值） | 2 | 复位同步器固定 2 级（一级亚稳吸收 + 一级解析），复位期间输出 0（低有效复位，释放后为 1）；本设计三处例化同构（单元无参数） |
 
 ## 7. 验证（tb_reset_checker，109 checks）
 

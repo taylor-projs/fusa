@@ -565,10 +565,6 @@ CHECKSUM: "1754090427 3668076"
 MODULE: reg_wrap ( parameter W=8,RESET=0 ) 
 Toggle wr  "logic wr"
 
-CHECKSUM: "144183691 3330916786"
-MODULE: sync_dff ( parameter WIDTH=7 ) 
-Toggle d [6] "logic d[6:0]"
-Toggle q [6] "logic q[6:0]"
 
 CHECKSUM: "3282229299 3330916786"
 INSTANCE: tb_hang_prot_a_wrap.u_dut.u_hang_prot_regfile.u_fusrc_sync
@@ -600,7 +596,7 @@ Toggle s2[3:0] "logic s2[3:0]"
 Toggle s3[3:0] "logic s3[3:0]"
 
 CHECKSUM: "3282229299 3330916786"
-MODULE: sync_dff ( parameter WIDTH=7,RST_VAL=0 ) 
+MODULE: sync_dff ( parameter WIDTH=7 ) 
 Toggle d[6] "logic d[6:0]"
 Toggle q[6] "logic q[6:0]"
 

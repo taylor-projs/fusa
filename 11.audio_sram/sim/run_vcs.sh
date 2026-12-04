@@ -1,7 +1,7 @@
 #!/bin/bash
 # audio_sram: one-command VCS regression + raw/structural-exclusion coverage.
 # Usage in the VCS/Verdi VM:
-#   bash run_vcs.sh         clean build + 256 checks + raw/exclusion dashboards
+#   bash run_vcs.sh         clean build + 318 checks + raw/exclusion dashboards
 #   bash run_vcs.sh verdi   open the existing FSDB
 #   bash run_vcs.sh cov     open the existing VDB in Verdi coverage GUI
 #   bash run_vcs.sh clean   remove obj_vcs
@@ -20,10 +20,10 @@ fi
 mkdir -p "$OUT"
 
 cat > "$OUT/filelist.f" <<EOF
-$ROOT/../common_modules/reg_wrap.sv
-$ROOT/../common_modules/sync_2dff.sv
-$ROOT/../common_modules/sync_dff.sv
-$ROOT/../common_modules/rst_sync.sv
+$ROOT/../common_modules/rtl/reg_wrap.sv
+$ROOT/../common_modules/rtl/sync_2dff.sv
+$ROOT/../common_modules/rtl/sync_dff.sv
+$ROOT/../common_modules/rtl/fusa_rst_sync.sv
 $RTL/audio_sram_macro.sv
 $RTL/audio_sram_core.sv
 $RTL/audio_sram_regfile.sv
@@ -44,7 +44,7 @@ CM="-cm line+cond+fsm+tgl+branch"
 if [ "${1:-}" = "verdi" ]; then
    if [ ! -f "$OUT/$TOP.fsdb" ]; then echo "no $OUT/$TOP.fsdb, run sim first"; exit 1; fi
    shift
-   exec verdi -sverilog -f "$OUT/filelist.f" -top $TOP -ssf "$OUT/$TOP.fsdb" "$@"
+   exec verdi -sverilog +define+DG_SIM +define+HW_VP -f "$OUT/filelist.f" -top $TOP -ssf "$OUT/$TOP.fsdb" "$@"
 fi
 if [ "${1:-}" = "cov" ]; then
    if ! ls "$OUT/simv.vdb/snps/coverage/db/testdata"/* >/dev/null 2>&1; then
@@ -60,7 +60,7 @@ rm -rf "$OUT/csrc" "$OUT/simv" "$OUT/simv.daidir" "$OUT/simv.kdb" \
        "$OUT/simv.vdb" "$OUT/urg_report" "$OUT/urg_report_excl"
 
 echo "== vcs compile (line+cond+fsm+tgl+branch) =="
-vcs -full64 -sverilog +v2k \
+vcs -full64 -sverilog +define+DG_SIM +define+HW_VP +v2k \
     -timescale=1ns/1ps \
     -debug_access+all -kdb -lca \
     $CM -cm_hier "$OUT/cov.cfg" -cm_dir "$OUT/simv.vdb" \
@@ -79,12 +79,12 @@ if grep -qE "FAIL|RAIL-FAIL|SEU-FI illegal|failed at|Error-" sim.log; then
    grep -nE "FAIL|RAIL-FAIL|SEU-FI illegal|failed at|Error-" sim.log | head -40
    exit 1
 fi
-if ! grep -q "^TB PASS: all checks passed (256 checks, rails clean)" sim.log; then
-   echo "ERROR: expected 256-check TB PASS line not found."
+if ! grep -q "^TB PASS: all checks passed (318 checks, rails clean)" sim.log; then
+   echo "ERROR: expected 318-check TB PASS line not found."
    tail -40 sim.log
    exit 1
 fi
-echo "== self-check OK: 256 checks, rails clean =="
+echo "== self-check OK: 318 checks, rails clean =="
 if ! ls simv.vdb/snps/coverage/db/testdata/* >/dev/null 2>&1; then
    echo "ERROR: simv finished but no coverage testdata was written."
    exit 1

@@ -6,7 +6,7 @@
 //   mbus ----> reset_checker_regfile (CTRL/STAT/EV/REGPAR/REGST; every
 //   SW-visible register a reg_wrap - parity + selftest, keyed writes,
 //   W1C) ---- cfg/W1C ----> reset_checker_core (rail pair engine:
-//   rst_sync per rail, pair XOR, 32-sample persistence filter, dual-rail
+//   fusa_rst_sync per rail, pair XOR, 32-sample persistence filter, dual-rail
 //   counter, post-expire err, class/verdict stickies)
 //
 // CONFIG: mbus leaf (ce/wr/addr/wdata/par, protocol per apb2mbus) in
@@ -72,7 +72,7 @@ module reset_checker_top #(
     logic sts_ev_err;
 
     //=========================================================================
-    // check core: rail-pair engine (rst_sync per rail, pair XOR, filter,
+    // check core: rail-pair engine (fusa_rst_sync per rail, pair XOR, filter,
     // dual-rail counter, err, event stickies)
     //=========================================================================
     reset_checker_core u_reset_checker_core (

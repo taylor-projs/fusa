@@ -2,7 +2,7 @@
 
 **模块族**：`hang_prot_core`（监控核）/ `hang_prot_recover`（出向恢复桥）/ `hang_prot_bdry_in`（入向边界单元）/ `hang_prot_wskid`（双 slot W skid，两单元共享）/ `hang_prot_mcu2main_top`（单主控顶层）/ `hang_prot_regfile` + `reg_wrap`（mbus leaf 寄存器）
 **参考**：TI Hercules RM57Lx TRM SPNU562A ch.3 SCM / 4.3.5；Safety Manual SPNU575；ARM AXI4（AMBA 4）；IEC 61508:2010 SIL2
-**文档版本**：v3.11（v3.11：五通道增 `AxUSER/WUSER/RUSER/BUSER` 参数化边带（顶层 `ARUSER_W/AWUSER_W/WUSER_W/RUSER_W/BUSER_W`，默认 1，最小 1；`recover/bdry_in/wskid` 带 `AWUSER_W/WUSER_W`）——AR 组合直通；AW user 存入 skid 每槽并入 `apar`；W user 存入 `ubuf[slot][beat]` 并入每拍 `wpar`；R/B user 直通（dummy R/B 拍为 0，与 rdata 同口径）；`tb_hang_prot_fn` 用 3/5/7/2/4 位宽随机核对，三 TB 全 PASS，TOGGLE 100.00，el 因 RTL 校验和变化重生成）；v3.10（v3.10：AR/AW 两通道增 AXI4 `AxLOCK[0]/AxCACHE[3:0]/AxQOS[3:0]/AxREGION[3:0]` 透传 payload——AR 路组合直通，AW 路存入 `hang_prot_wskid` 每槽并纳入槽内 AW 奇偶 `apar`（FuSa 覆盖同 awaddr/prot）；顶层 m_*/s_* 口、recover/bdry_in/wskid 端口同步；TB-A/B/GEN 增派生值一致性检查，`tb_hang_prot_fn` 随机字段逐笔核对，全 PASS；`AxUSER` 仍未加）；v3.9（v3.9：入向 `bdry_in` 读类改**字段匹配**，与出向 `recover` 同参数同逻辑——`N_AR_CLASS`/`AR_CLS_LSB` 位域参数退役；`N_MCORE` 全仓改名 `N_DIST_CLS`（语义不变：被匹配类个数，不含 others，≥0，0 = 只有 others 一类（CLS_LSB/CLS_W/DIST_CLS_* 此时不使用，取默认）；DIST_CLS_MASTER_IDS/REMAP_IDS 各 N_DIST_CLS 条，others = 类 N_DIST_CLS，总类数 = N_DIST_CLS+1），`MCORE_MASTER_IDS/REMAP_IDS` 同步改名 `DIST_CLS_MASTER_IDS/REMAP_IDS`；补 `CLS_LSB+CLS_W≤AXI_ID_W` 范围检查；TB-A P1..P32 / TB-B P1..P30（含 others 类）/ TB-GEN P1..P31 全 PASS，§3.6/D20/§10.2 同步）；v3.7（v3.7：`dum_cls` 两级优先——恢复/隔离期 dummy 引擎**先续完被切断的类**（`ar_occ≠0 && rbeat_cnt≠0`）再选最低未清类，m 侧 R 流保持 AXI4 无交织（拍间可间隔、不得插入他事务拍）；出向 recover 同构修法，TB-A P32 / TB-B P30 定向场景 + 两 TB 收集器全程无交织互锁，§3.6/D20 同步修正"跨类可交错"的旧论断）；v3.6（v3.6：入向隔离状态寄存器化——bdry_in 导出 `quiesce_exit` 脉冲、main2mcu 接 `block_active`/`quiesce_exit` 进 0x30 STA_RCV，ACTIVE=blk_r 跟随/DONE=quiesce_exit 粘滞，出入向 SW 读回契约统一）；v3.5（v3.5：hang_prot_top 并入 hang_prot_mcu2main_top（壳层删除，mcu2main 即完整单元，层次降一层，TB_GEN 直接例化）；v3.4（v3.4：sl_sw_rst_on 寄存器化 0x2C SCMSWRST（key+d=4 码+SEC 单 bit 纠正写回，平局向遏制侧）+ 恢复状态寄存器化 0x30 STA_RCV（ACTIVE 跟随/DONE 粘滞 W1C），双轨输入引脚与 recover_active/done 输出引脚退役；v3.3：v3.2：mcore 感知读类重映射；v3.3：寄存器地图统一 house standard——SCMREGPARSTAT 更名 STA_PAR、自测键拆出 CFG_REGST 0x28、ID 殿后 0xFC，见 §7.1；v3.1：SIL2 FuSa 全机制注入验证）
+**文档版本**：v3.12（v3.12：mbus 偏移译码修复——`range_ok` 改比 `addr[7:2]`，0x34..0xFB 整段为保留空洞（修前 `addr[7:6]` 不受检，0x40/0x80/0xC0 起的偏移镜像到 0x00..0x30）；三 TB 的寄存器完整性扫描段新增空洞读 0 + 别名写守卫，全 PASS，覆盖率逐项不变，见 §7.1 / §10.1）；v3.11（v3.11：五通道增 `AxUSER/WUSER/RUSER/BUSER` 参数化边带（顶层 `ARUSER_W/AWUSER_W/WUSER_W/RUSER_W/BUSER_W`，默认 1，最小 1；`recover/bdry_in/wskid` 带 `AWUSER_W/WUSER_W`）——AR 组合直通；AW user 存入 skid 每槽并入 `apar`；W user 存入 `ubuf[slot][beat]` 并入每拍 `wpar`；R/B user 直通（dummy R/B 拍为 0，与 rdata 同口径）；`tb_hang_prot_fn` 用 3/5/7/2/4 位宽随机核对，三 TB 全 PASS，TOGGLE 100.00，el 因 RTL 校验和变化重生成）；v3.10（v3.10：AR/AW 两通道增 AXI4 `AxLOCK[0]/AxCACHE[3:0]/AxQOS[3:0]/AxREGION[3:0]` 透传 payload——AR 路组合直通，AW 路存入 `hang_prot_wskid` 每槽并纳入槽内 AW 奇偶 `apar`（FuSa 覆盖同 awaddr/prot）；顶层 m_*/s_* 口、recover/bdry_in/wskid 端口同步；TB-A/B/GEN 增派生值一致性检查，`tb_hang_prot_fn` 随机字段逐笔核对，全 PASS；`AxUSER` 仍未加）；v3.9（v3.9：入向 `bdry_in` 读类改**字段匹配**，与出向 `recover` 同参数同逻辑——`N_AR_CLASS`/`AR_CLS_LSB` 位域参数退役；`N_MCORE` 全仓改名 `N_DIST_CLS`（语义不变：被匹配类个数，不含 others，≥0，0 = 只有 others 一类（CLS_LSB/CLS_W/DIST_CLS_* 此时不使用，取默认）；DIST_CLS_MASTER_IDS/REMAP_IDS 各 N_DIST_CLS 条，others = 类 N_DIST_CLS，总类数 = N_DIST_CLS+1），`MCORE_MASTER_IDS/REMAP_IDS` 同步改名 `DIST_CLS_MASTER_IDS/REMAP_IDS`；补 `CLS_LSB+CLS_W≤AXI_ID_W` 范围检查；TB-A P1..P32 / TB-B P1..P30（含 others 类）/ TB-GEN P1..P31 全 PASS，§3.6/D20/§10.2 同步）；v3.7（v3.7：`dum_cls` 两级优先——恢复/隔离期 dummy 引擎**先续完被切断的类**（`ar_occ≠0 && rbeat_cnt≠0`）再选最低未清类，m 侧 R 流保持 AXI4 无交织（拍间可间隔、不得插入他事务拍）；出向 recover 同构修法，TB-A P32 / TB-B P30 定向场景 + 两 TB 收集器全程无交织互锁，§3.6/D20 同步修正"跨类可交错"的旧论断）；v3.6（v3.6：入向隔离状态寄存器化——bdry_in 导出 `quiesce_exit` 脉冲、main2mcu 接 `block_active`/`quiesce_exit` 进 0x30 STA_RCV，ACTIVE=blk_r 跟随/DONE=quiesce_exit 粘滞，出入向 SW 读回契约统一）；v3.5（v3.5：hang_prot_top 并入 hang_prot_mcu2main_top（壳层删除，mcu2main 即完整单元，层次降一层，TB_GEN 直接例化）；v3.4（v3.4：sl_sw_rst_on 寄存器化 0x2C SCMSWRST（key+d=4 码+SEC 单 bit 纠正写回，平局向遏制侧）+ 恢复状态寄存器化 0x30 STA_RCV（ACTIVE 跟随/DONE 粘滞 W1C），双轨输入引脚与 recover_active/done 输出引脚退役；v3.3：v3.2：mcore 感知读类重映射；v3.3：寄存器地图统一 house standard——SCMREGPARSTAT 更名 STA_PAR、自测键拆出 CFG_REGST 0x28、ID 殿后 0xFC，见 §7.1；v3.1：SIL2 FuSa 全机制注入验证）
 **写法说明**：本文面向学习与交付——每个设计决策给出"备选方案 → 拒绝理由"，关键流程给出逐周期时序推演。
 
 > **v2 相对 v1 的核心变化**
@@ -797,7 +797,9 @@ len+1 拍 → rd_otd 归零 → **自动退出**（与写版出向对称：活 m
 
 ### 7.1 寄存器映射
 
-mbus leaf 从机（单拍 `ce`、零等待、命令奇偶 `par`、无 wait/error 通道；`addr[15:8]`=实例号须等于参数 `IDX`，`addr[7:0]`=字节偏移），13 个 32 位寄存器（0x00–0x30）+ ID 殿后 0xFC，字对齐访问（非对齐/越界/写只读 → 静默忽略；坏 `par` → 写阻断/读门控 + PERR_CMD 锁存）。`mbus_clk` 与 `aclk` 可异步（CDC 在内）。写为 fire-and-forget：CDC 忙时写被丢弃并置 `SCMIAFUSTAT[5]` WR_DROPPED，依赖写前须轮询 `[4]` CFG_BUSY（见 §7.6）。
+mbus leaf 从机（单拍 `ce`、零等待、命令奇偶 `par`、无 wait/error 通道；`addr[15:8]`=实例号须等于参数 `IDX`，`addr[7:0]`=字节偏移），13 个 32 位寄存器（0x00–0x30）+ ID 殿后 0xFC，字对齐访问（非对齐/越界/写只读 → 静默忽略；坏 `par` → 写阻断/读门控 + PERR_CMD 锁存）。`mbus_clk` 与 `aclk` 可异步（CDC 在内）。
+
+**偏移译码（v3.12，2026-12-03 修复）**：合法偏移只有 0x00..0x30 与 0xFC（ID）；**0x34..0xFB 整段为保留空洞 —— 读 0 / 写忽略 / 不发起 CDC 命令**。`range_ok = (addr[7:2] <= 0x0C) || id_sel` 覆盖全部偏移位。修前只比 `wsel = addr[5:2]`（4 位，`addr[7:6]` 不参与译码）：0x40/0x80/0xC0 起的偏移**镜像**到 0x00..0x30 —— 地址线 `addr[7]`/`addr[6]` 单点翻转可把本应落空洞的访问变成对真实寄存器的写（关监测、改阈值、开 sl_sw_rst_on 窗）。写为 fire-and-forget：CDC 忙时写被丢弃并置 `SCMIAFUSTAT[5]` WR_DROPPED，依赖写前须轮询 `[4]` CFG_BUSY（见 §7.6）。
 
 寄存器地图位置（house standard，与 fusa 全家族一致）：**STA_PAR 倒数第 3（0x24）、CFG_REGST 倒数第 2（0x28）、ID 殿后 0xFC**。CFG_REGST 用 house key `wdata[3:0]=4'b1010`（独立于 SCMCNTRL [7:4] 的本地 key 空间），错 key 写被静默丢弃（无锁存类，与其它 keyed 违例同样处理）。
 
@@ -816,7 +818,7 @@ mbus leaf 从机（单拍 `ce`、零等待、命令奇偶 `par`、无 wait/error
 | 0x28 | `CFG_REGST` | **WO** | — | 寄存器奇偶自检控制（house standard）：key[3:0]=1010 + `[4]` REG_SELFTEST + REGSEL[11:8] + `[5]` PAR_SELFTEST，见 §7.2c。读恒 0；错 key 写静默丢弃 |
 | 0x2C | `SCMSWRST` | W(key)/R | 0x00000000 | v3.4：s 侧软复位保持窗（sl_sw_rst_on 寄存器化，替代原 ESM 双轨输入引脚）。[7:4] key=1010；[3:0] 码字 1111=窗开/0000=窗关（双门）；aclk 影像 d=4 码+SEC 单 bit 纠正写回（纠1检2，码即防护），平局（2 个 1）不可纠→译码向遏制侧（ON，fail-visible），SW 重写码字即愈。R 回读 SEC 后真值。写 0xAF 开窗 / 0xA0 关窗 |
 | 0x30 | `STA_RCV` | R/W1C | 0x00000000 | v3.6 出入向统一：**出向** (mcu2main) [0] ACTIVE 跟随（=mode_r）/[1] DONE 粘滞（recover_exit 脉冲置位）；**入向** (main2mcu) [0] ACTIVE 跟随（=blk_r 隔离态）/[1] DONE 粘滞（quiesce_exit 脉冲置位）。set 优先于 W1C，同拍事件不丢（v3.4：恢复状态寄存器化，替代 recover_active/done 输出引脚） |
-| 0xFC | `ID` | R | 0x4841_0001 | `"HA"` v1（house standard 殿后）。仅 `addr[7:0]==8'hFC` 精确译码（0x3C/0x7C/0xBC 落在 wsel 15 越界读 0） |
+| 0xFC | `ID` | R | 0x4841_0001 | `"HA"` v1（house standard 殿后）。仅 `addr[7:0]==8'hFC` 精确译码；0x34..0xFB 整段为保留空洞、读 0（v3.12 起；此前 0x3C/0x7C/0xBC 落在 wsel 15 越界读 0，而 0x40/0x80/0xC0 起的其它高偏移别名到低地址寄存器） |
 
 #### 7.2 SCMCNTRL 字段（0x10）
 
@@ -856,7 +858,7 @@ mbus leaf 从机（单拍 `ce`、零等待、命令奇偶 `par`、无 wait/error
 
 ### 7.3 软件配置序列 —— 上电初始化（出向 Unit A 场景）
 
-前置：`mbus_rstn` 与岛域裸 `rstn` 系统级同时断言（CDC 握手对齐，§7.6）；aclk 侧两路复位的释放由顶层双 `rst_sync` 同步（§8.7）。
+前置：`mbus_rstn` 与岛域裸 `rstn` 系统级同时断言（CDC 握手对齐，§7.6）；aclk 侧两路复位的释放由顶层双 `fusa_rst_sync` 同步（§8.7）。
 
 | 步 | 操作 | 寄存器/值 | 功能说明 |
 |---|---|---|---|
@@ -913,7 +915,7 @@ dummy；死掉的 main 不收，账挂着）。退出**必须**软件 keyed 放�
 - **命令奇偶**：每次 `ce` 检查 `par == ^{addr, wr, wdata}`（与实例号译码无关）；失配 → 写阻断/读门控 + `PERR_CMD`（`STA_PAR[12]`，bit = 2+组10，W1C 即 wrap 重写）。
 - **逐寄存器偶校验**：每个寄存器在自己所在时钟域是独立 `reg_wrap`（存储+偶校验+selftest 注入+自身故障 sticky）；W1C 一次写、两域同清。
 - **配置旁路时序（cfg_wr 寄存一拍）**：`cfg_ena/cfg_key/cfg_req2a_max/cfg_req2r_max` 由 shadow 寄存器驱动，写落地的那一拍 `cfg_wr` 必须**晚一个 aclk**（`cfg_wr_q`）再脉冲——否则监控核在 shadow 的 NBA 更新同一拍采样，拿到的是上一次写的旧值（配置总线滞后一笔写：ENA 关→开序列会把监控核永远留在关态）。与 ia regfile 的 `cfg_wr_q` 做法一致。
-- **复位**：`mbus_rstn` 与岛域裸 `rstn` 仍须系统级同时断言（CDC 握手对齐）。两个集成顶层各用双 `rst_sync` 生成 `aclk_rstn`（源 `rstn`，供引擎）与 `aclk_reg_rstn`（源 `mbus_rstn`，供 regfile aclk 域）；regfile 不再内部例化 `rst_sync`，详见 §8.7。
+- **复位**：`mbus_rstn` 与岛域裸 `rstn` 仍须系统级同时断言（CDC 握手对齐）。两个集成顶层各用双 `fusa_rst_sync` 生成 `aclk_rstn`（源 `rstn`，供引擎）与 `aclk_reg_rstn`（源 `mbus_rstn`，供 regfile aclk 域）；regfile 不再内部例化 `fusa_rst_sync`，详见 §8.7。
 
 ---
 
@@ -1076,14 +1078,14 @@ ADB400（或等效 CDC/隔离单元）在 main↔island 边界做：时钟域转
 
 ![复位树](hang_prot_fig12_reset_tree.svg)
 
-*图 12: 复位树——顶层双 `rst_sync` 分离引擎与 regfile aclk 域；main rst / sl_sw_rst_on 服务对端复位重启*
+*图 12: 复位树——顶层双 `fusa_rst_sync` 分离引擎与 regfile aclk 域；main rst / sl_sw_rst_on 服务对端复位重启*
 
-两个集成顶层 `hang_prot_mcu2main_top` / `hang_prot_main2mcu_top` 均按规则 26 在顶层收编复位同步，各例化两个 `rst_sync`（`SYNC_LVL_NUM=3`，异步断言/同步释放）：
+两个集成顶层 `hang_prot_mcu2main_top` / `hang_prot_main2mcu_top` 均按规则 26 在顶层收编复位同步，各例化两个 `fusa_rst_sync`（固定 2 级，异步断言/同步释放；2026-12-02 单元收编工艺复位同步宏后不再有级数参数，原 3 级例化随之改为 2 级）：
 
 - `u_aclk_rst`：岛域裸 `rstn` → `ia_bus_aclk` → `aclk_rstn`，供 `hang_prot_core`、`hang_prot_recover`/`hang_prot_bdry_in` 及其 `hang_prot_wskid` 等引擎；
 - `u_aclk_reg_rst`：`mbus_rstn` → `ia_bus_aclk` → `aclk_reg_rstn`，专供 regfile 的 aclk 域（`hang_prot_regfile.rstn`）。
 
-下层模块不再自行例化 `rst_sync`。regfile 的 mbus 域仍直接使用 `mbus_rstn`，因此其两侧复位同源；仅断言岛域 `rstn` 复位引擎时，regfile aclk 域的影子寄存器与 sticky 故障状态不复位，故障记录得以保留。正常整块复位仍须系统级同时断言 `mbus_rstn` 与 `rstn`，保证 CDC 握手对齐。
+下层模块不再自行例化 `fusa_rst_sync`。regfile 的 mbus 域仍直接使用 `mbus_rstn`，因此其两侧复位同源；仅断言岛域 `rstn` 复位引擎时，regfile aclk 域的影子寄存器与 sticky 故障状态不复位，故障记录得以保留。正常整块复位仍须系统级同时断言 `mbus_rstn` 与 `rstn`，保证 CDC 握手对齐。
 
 岛复位**永不**来自 main 域；QSR_REL 服务序列里 main 复位的拉起/放下都
 在隔离态中完成；main 复位的拉起/放下必须伴随 `sl_sw_rst_on` 窗口（§8.5）。
@@ -1203,6 +1205,8 @@ v3.1 起这些面全部带显式检测（条目奇偶/副本/双轨，§9.2c）�
 ## 10. 验证设计与集成约束
 
 ### 10.1 验证（TB-A / TB-B，iverilog 全 PASS：P1..P13 / P1..P9）
+
+**2026-12-03 回归状态（VM VCS，工作区真实公共单元）**：`bash sim/run_vcs.sh` 三 TB 全 PASS（TB-A P1..P32 / TB-B P1..P30 / TB-GEN P1..P31）；结构排除后 SCORE 80.22 / LINE 96.22 / COND 48.07 / TOGGLE 100.00 / BRANCH 92.37 / GROUP 64.45（原始 79.49 / 96.22 / 48.07 / 96.34 / 92.37 / 64.45）。同日 **mbus 偏移译码修复**（§7.1）：三 TB 的寄存器完整性扫描段（A-P21 / B-P18 / GEN-P18 的 (f) 小节）由"只读 0x40 并断言 0"改为**空洞 0x34..0xF8 逐偏移读 0 + 别名写守卫**（0x54→thr_a / 0x6C→SCMSWRST 开窗 / 0x50→SCMCNTRL 反码；每笔写之间查 CFG_BUSY，比较锁存命令 `{wsel_q, wdata_q}` 而不是 `req_t`）。旧用例的"0x40 越界"实为别名到 0x00、仅当 0x00 读出恰为 0 才通过（空检查）。变异检查（TB-A，旧译码）：18 处空洞读出寄存器值 + 四项别名写全部命中。下列 P 清单为历史记录。
 
 P1 复位回读 / P2 配置 / P3 正常流量 / P4 读数据相挂死 / P5 地址相挂死 /
 P6 写 B 挂死 / P7 半截 W / P8 迟到 R 吸收 / P9 自检注入。

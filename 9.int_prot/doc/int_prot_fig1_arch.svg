@@ -38,7 +38,7 @@
   <text x="820" y="172" class="txt" text-anchor="middle">change_cnt (3bit 加减): 数量失配</text>
   <text x="820" y="194" class="txt" text-anchor="middle">diff_cnt (失配期间计时): 时间失配</text>
   <text x="820" y="216" class="txt" text-anchor="middle">spi_err 1 拍脉冲 (原设计语义)</text>
-  <text x="820" y="244" class="sm" text-anchor="middle">sync_2dff 例化 (2/3 级 + RST_VAL,</text>
+  <text x="820" y="244" class="sm" text-anchor="middle">sync_2dff 例化 (2/3 级, 复位 0;</text>
   <text x="820" y="262" class="sm" text-anchor="middle">spi/spi_chk 复位值保持互补空闲电平 0/1)</text>
 
   <!-- 互连箭头 -->

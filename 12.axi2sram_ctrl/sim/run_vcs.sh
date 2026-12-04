@@ -18,10 +18,10 @@ mkdir -p "$OUT"
 
 # filelist (公共单元走 fusa 根 common_modules/ 单一源)
 cat > "$OUT/filelist.f" <<EOF
-$ROOT/../common_modules/reg_wrap.sv
-$ROOT/../common_modules/sync_2dff.sv
-$ROOT/../common_modules/sync_dff.sv
-$ROOT/../common_modules/rst_sync.sv
+$ROOT/../common_modules/rtl/reg_wrap.sv
+$ROOT/../common_modules/rtl/sync_2dff.sv
+$ROOT/../common_modules/rtl/sync_dff.sv
+$ROOT/../common_modules/rtl/fusa_rst_sync.sv
 $RTL/axi2sram_ctrl_macro.sv
 $RTL/fifo_sync.v
 $RTL/mcu_sram_wrapper.sv
@@ -50,7 +50,7 @@ if [ "$1" = "verdi" ]; then
       exec verdi -kdb "$OUT/simv.daidir/simv.kdb" -ssf "$OUT/$TOP.fsdb" "$@"
    else
       echo "NOTE: no simv.kdb -- fallback to source elaboration (localparam-in-#() modules lose linkage)"
-      exec verdi -sverilog -f "$OUT/filelist.f" -top $TOP -ssf "$OUT/$TOP.fsdb" "$@"
+      exec verdi -sverilog +define+DG_SIM +define+HW_VP -f "$OUT/filelist.f" -top $TOP -ssf "$OUT/$TOP.fsdb" "$@"
    fi
 fi
 
@@ -89,7 +89,7 @@ if [ "$1" = "proto" ] || [ "$1" = "perf" ]; then
    if [ "${WAVES:-0}" = "1" ]; then WDEF="+define+FSDB"; fi
    echo "== [$PMODE:$PTAG] vcs compile (params: ${PROTO_PV:-default}) =="
    rm -rf "$POUT/simv.vdb"
-   vcs -full64 -sverilog +v2k \
+   vcs -full64 -sverilog +define+DG_SIM +define+HW_VP +v2k \
        -timescale=1ns/1ps \
        -debug_access+all -kdb -lca \
        $CM -cm_hier "$POUT/cov.cfg" -cm_dir "$POUT/simv.vdb" \
@@ -119,7 +119,7 @@ fi
 
 echo "== vcs compile (with coverage) =="
 rm -rf "$OUT/simv.vdb"
-vcs -full64 -sverilog +v2k \
+vcs -full64 -sverilog +define+DG_SIM +define+HW_VP +v2k \
     -timescale=1ns/1ps \
     -debug_access+all -kdb -lca \
     $CM -cm_hier "$OUT/cov.cfg" -cm_dir "$OUT/simv.vdb" \

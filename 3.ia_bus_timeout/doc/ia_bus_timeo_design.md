@@ -2,8 +2,9 @@
 
 **模块族**: `ia_bus_timeo_mon` (监控核, 纯观测 tap) / `ia_bus_timeo_regfile` (SCM 寄存器面, mbus leaf, CDC 内置) / `ia_bus_timeo_core` (前两者打包的单口叶端 IP) / `ia_bus_timeo_top` (全系统 fault 聚合器)
 **参考**: TI Hercules RM57Lx TRM SPNU562A ch.3 SCM / ch.4.3.5; Safety Manual SPNU575 5.11.9; ARM AXI4 (AMBA 4); IEC 61508:2010 SIL2
-**文档版本**: v1.0 (2026-11-13) —— 首版统一设计文档 (此前仅有寄存器/覆盖率两份分册)
-**关联文档**: [ia_bus_timeo_regfile.md](ia_bus_timeo_regfile.md) (寄存器逐条详解 v1.4) / [ia_bus_timeo_cov_sil2.md](ia_bus_timeo_cov_sil2.md) (覆盖率与 SIL2 分析)
+**文档版本**: v1.1 (2026-12-03) —— mbus 偏移译码修复: 范围检查覆盖 `addr[7:2]`, 0x2C..0xFB 整段为保留空洞 (修前 `addr[7:6]` 不受检, 0x40/0x80/0xC0 起的偏移镜像到低地址寄存器; 详见寄存器分册 v1.5 与 §5 表后说明)
+**前版**: v1.0 (2026-11-13) —— 首版统一设计文档 (此前仅有寄存器/覆盖率两份分册)
+**关联文档**: [ia_bus_timeo_regfile.md](ia_bus_timeo_regfile.md) (寄存器逐条详解 v1.5) / [ia_bus_timeo_cov_sil2.md](ia_bus_timeo_cov_sil2.md) (覆盖率与 SIL2 分析)
 
 ---
 
@@ -71,7 +72,7 @@
 - **两级拓扑** (集成范例 2.parity edc_core/edc_top): `ia_bus_timeo_core` = 监控核 + 自带 regfile 的单口叶端 IP, **一个被监视接口一例** (`addr[15:8]=IDX` 实例号); `ia_bus_timeo_top` 聚合器不接任何 AXI 信号, 只收各 core 的三对双轨 (§6)。
 - **双域划分**: mbus_clk 域 = regfile (SCM 寄存器模型, CDC 全部收编于内); axi_clk 域 = 监控核 (超时窗口 + FuSa 完整性层)。两钟无相位/频率关系约束。
 - **观察点 = 被监视接口的握手线上**: 12 个标量 tap (AR/AW/W/R/B 五通道 valid/ready/last), 组合采样, 监控核对总线**零干预**。
-- **复位**（规则 26）：`mbus_rstn` 与裸 `axi_rstn` 系统级同时断言（CDC 握手对齐）。`ia_bus_timeo_core` 顶层例化双 `rst_sync`（3 级，异步断言/同步释放）：`u_axi_rst` 将 `axi_rstn` 同步为 `axi_rstn_s`，供监控引擎 `ia_bus_timeo_mon`；`u_axi_reg_rst` 将 `mbus_rstn` 同步为 `axi_reg_rstn`，供 regfile 的 axi 域。下层不再自行例化 `rst_sync`；单独复位 axi 引擎时 regfile 影子/sticky 故障状态保留。`scan_mode` 逐层拉到 top（DFT，8.reset_checker 惯例）。
+- **复位**（规则 26）：`mbus_rstn` 与裸 `axi_rstn` 系统级同时断言（CDC 握手对齐）。`ia_bus_timeo_core` 顶层例化双 `fusa_rst_sync`（固定 2 级，异步断言/同步释放；2026-12-02 单元收编工艺复位同步宏后不再有级数参数）：`u_axi_rst` 将 `axi_rstn` 同步为 `axi_rstn_s`，供监控引擎 `ia_bus_timeo_mon`；`u_axi_reg_rst` 将 `mbus_rstn` 同步为 `axi_reg_rstn`，供 regfile 的 axi 域。下层不再自行例化 `fusa_rst_sync`；单独复位 axi 引擎时 regfile 影子/sticky 故障状态保留。`scan_mode` 逐层拉到 top（DFT，8.reset_checker 惯例）。
 
 ---
 
@@ -175,6 +176,8 @@ wr_dlv = WLAST 握手数 − B 握手数         (同上)
 | 0x24/0x28 | STA_PAR / CFG_REGST | — | house standard 寄存器奇偶 (PERR bit=2+组号, 0 组..10 组) |
 | 0xFC | ID | R | 0x4941_0002 ("IA" v1.3) |
 
+**偏移译码 (2026-12-03 修复)**: 合法偏移只有 0x00..0x28 与 0xFC (ID); **0x2C..0xFB 整段为保留空洞 —— 读 0 / 写忽略 / 不发起 CDC 命令**。`range_ok = (addr[7:2] <= 0x0A) || id_sel` 覆盖全部偏移位。修前只比 `wsel = addr[5:2]` (4 位, `addr[7:6]` 不参与译码): 0x40/0x80/0xC0 起的偏移**镜像**到 0x00..0x28 —— 地址线 `addr[7]`/`addr[6]` 单点翻转可把本应落空洞的访问变成对真实寄存器的写 (如关 ENA、改阈值)。TB P9 已由"只读不断言"改为逐偏移读 0 + 别名写守卫 (变异检查: 旧译码下报 15 处错)。
+
 CDC 要点: 写跨域 = 单笔 toggle 握手 (锁存 {wsel,wdata} + req_t, aclk 侧 2FF+边沿 req_edge 译码, 飞行窗口 payload 静止无亚稳); **忙时写丢弃 + WR_DROPPED 粘滞** (零等待不停总线, 丢弃显性化); 读跨域 = 2FF 回程 + rpar 无条件驱动; 每寄存器 reg_wrap 偶校验 (mbus 镜像 + aclk 影子 + CMD wrap)。
 
 ---
@@ -198,7 +201,7 @@ CDC 要点: 写跨域 = 单笔 toggle 握手 (锁存 {wsel,wdata} + req_t, aclk 
 1. **OTD_MAX ≥ 观察点真实最大 outstanding** (§3.4 量程语义): 纯观测无 room 门, 量程不足则正常流量打 OTDSAT = 假完整性告警; 成本仅计数器位宽, 出厂给宽裕常数 (16/32) 即可, 集成方零计算;
 2. r2a 阈值 > 最坏合法不被接收时间 (下级仲裁 + 正常背压窗口); r2r 阈值 > slave 最坏合法响应延迟 (含长突发逐拍回数据间隔);
 3. 阈值 0 = 禁用该检查 (keyed 显式动作); 复位值非零, 上电即监控;
-4. `mbus_rstn` 与裸 `axi_rstn` 系统级同时断言（CDC 握手对齐）；`ia_bus_timeo_core` 顶层双 `rst_sync` 分别向 mon/regfile axi 域下发 `axi_rstn_s`/`axi_reg_rstn`（§2）；`scan_mode` 逐层拉到 top;
+4. `mbus_rstn` 与裸 `axi_rstn` 系统级同时断言（CDC 握手对齐）；`ia_bus_timeo_core` 顶层双 `fusa_rst_sync` 分别向 mon/regfile axi 域下发 `axi_rstn_s`/`axi_reg_rstn`（§2）；`scan_mode` 逐层拉到 top;
 5. 观察点选在被监视接口的握手线上, tap 采样时钟 = 该接口的 axi_clk;
 6. ESM 侧: 双端接四对轨; 单端连正轨 + 周期 PATH_SELFTEST (§6);
 7. 被监视双方 (master/slave/互连) **无需任何改动** —— 纯 tap + mbus leaf 是本 IP 的集成卖点;
@@ -209,7 +212,7 @@ CDC 要点: 写跨域 = 单笔 toggle 握手 (锁存 {wsel,wdata} + req_t, aclk 
 ## 8. 验证状态
 
 - TB: `sim/tb_ia_timeo_gen_wrap.sv` (core+top 双级), `sim/run_vcs.sh` 自检 (ERR: / failed at / TB PASS 三查, SVA 不进退出码的对策);
-- 覆盖率: **TOGGLE 100.00 双域** (2026-11-18 全仓覆盖率战役复测重建: 11-16 二轮补漏后的漂移已收敛, el 增补 2 家族 —— per-core 奇偶输入总线未用 lane / STA_PARCORE 读出镜像未用核位, `sim/tgl_struct_excl.el` + `gen_ia_excl.py`, 残洞 0);
+- 覆盖率: **TOGGLE 100.00 双域** (2026-11-18 全仓覆盖率战役复测重建: 11-16 二轮补漏后的漂移已收敛, el 增补 2 家族 —— per-core 奇偶输入总线未用 lane / STA_PARCORE 读出镜像未用核位, `sim/tgl_struct_excl.el` + `gen_ia_excl.py`, 残洞 0); **2026-12-03 复测** (偏移译码修复后, 工作区真实公共单元): 结构排除后 SCORE / LINE / COND / TOGGLE / BRANCH = 100.00 ×5, TB PASS;
 - 分支/条件/注错矩阵: 见 [ia_bus_timeo_cov_sil2.md](ia_bus_timeo_cov_sil2.md) §2 (ena 码字三分支 force 注入 / 副本失配 / 双比较器分歧 / 饱和丢增量 / 边界拍 ±1 等定向);
 - SIL2 残余清单与 PFH 论证: 同文档 §5-§6。
 

@@ -44,7 +44,10 @@
 //   P18 register-integrity sweep (regfile + reg_wrap chain): threshold
 //       full-range sweep, keyed-ENA paths, per-wrapper parity injection,
 //       SCMCNTRL action pulses, command/in-flight/latch parity, 16-bit
-//       addressing (wrong instance / out-of-range / misaligned)
+//       addressing (wrong instance / out-of-range / misaligned) + hole
+//       0x34..0xF8 read 0 / alias-write guard (2026-12-03: range check
+//       covers addr[7:2]; the old "0x40 = OOR" read was an alias to 0x00
+//       and only passed while 0x00 read 0)
 //   P19 OTD saturation + full-range timeout counters: thr=0xFFFF, park
 //       OTD_MAX=8 reads (3 read classes) / 8 writes, 9th request stalls
 //       (ar_room/aw_allow), counter climb to 65534 + wrap-clear on drain
@@ -183,6 +186,10 @@ module tb_hang_prot_gen_wrap;
     // rail-mismatch logic inside u_hang_prot_recover evaluates X
     wire sl_sw_rst_on = u_dut.u_hang_prot_regfile.swr_on;
     logic [31:0] rd_val;
+    logic [31:0] hole_b;                    // P18(f) 空洞别名守卫: SCMCNTRL 基线
+    logic [35:0] hole_cmd_b;                // P18(f): 锁存命令 {wsel_q, wdata_q}
+                                            //   基线 (req_t 是 toggle, 对偶数笔
+                                            //   命令是盲的, 故比锁存值)
 
     //------------------------------------------------------------------------
     // DUT
@@ -1218,7 +1225,7 @@ module tb_hang_prot_gen_wrap;
         repeat (10) @(negedge aclk);
 
         // ---- P0: DFT scan_mode bypass of the top reset synchronizer ------
-        // (rst_sync output mux: scan_mode=1 -> rstn_s follows raw rstn directly)
+        // (fusa_rst_sync output mux: scan_mode=1 -> rstn_s follows raw rstn directly)
         scan_mode = 1;
         rstn = 0;
         #1;                                   // settle, no clock edge needed
@@ -2153,10 +2160,18 @@ module tb_hang_prot_gen_wrap;
             $display("[%0t] ERR: P18 high-addr read %h != 0", $time, rd_val);
             errors++;
         end
-        mb_rd(16'h0040, rd_val);                // wsel 16: out of range
-        if (rd_val !== 32'h0) begin
-            $display("[%0t] ERR: P18 OOR read %h != 0", $time, rd_val);
-            errors++;
+        // 0x34..0xF8 全为空洞 (2026-12-03 修复: range_ok 覆盖 addr[7:2];
+        //   修前只比 wsel =addr[5:2], addr[7:6] 不受检 -> 0x40/0x80/0xC0 起
+        //   镜像到 0x00..0x30). 旧用例只读 0x40 且注释为 "wsel 16 越界" --
+        //   实为别名到 0x00, 仅当 0x00 读出恰为 0 才通过 (空检查). 此时
+        //   thr_a=32 / ENA 码非 0, 旧译码下 0x54/0x50 等镜像读出必非 0.
+        for (int k = 13; k <= 62; k++) begin    // 0x34..0xF8
+            mb_rd(16'h0000 + 16'd4 * k[15:0], rd_val);
+            if (rd_val !== 32'h0) begin
+                $display("[%0t] ERR: P18 hole read %02h = %h != 0",
+                         $time, 4 * k, rd_val);
+                errors++;
+            end
         end
         mb_rd(16'h0001, rd_val);                // misaligned
         if (rd_val !== 32'h0) begin
@@ -2173,6 +2188,35 @@ module tb_hang_prot_gen_wrap;
         mb_rd (16'h0038, rd_val);               // wsel 14: range gate -> 0
         if (rd_val !== 32'h0) begin
             $display("[%0t] ERR: P18 real OOR read %h != 0", $time, rd_val);
+            errors++;
+        end
+        // 高半区别名写 (2026-12-03): 0x54 -> thr_a / 0x6C -> sl_sw_rst_on
+        //   开窗 / 0x50 -> SCMCNTRL 关监测. 修前这些写会落地; 现一律忽略.
+        //   每笔写之间查 CFG_BUSY, ENA 读回前等够跨域往返 (背靠背不查忙的
+        //   写会被忙窗丢掉而掩盖别名). thr_a / WR_DROPPED 由下面的既有检查
+        //   覆盖.
+        mb_rd(16'h0010, hole_b);                // SCMCNTRL 基线
+        hole_cmd_b = {u_dut.u_hang_prot_regfile.r_mb.wsel_q,
+                      u_dut.u_hang_prot_regfile.r_mb.wdata_q};
+        mb_wr_wait(16'h0054, 32'h0000_0ABC);
+        mb_wr_wait(16'h006C, 32'h0000_00AF);
+        mb_wr_wait(16'h0050, hole_b[3:0] == 4'hF ? 32'h0000_00A0
+                                                  : 32'h0000_00AF);  // 反码
+        repeat (60) @(negedge mbus_clk);
+        mb_rd(16'h0010, rd_val);
+        if (rd_val[3:0] !== hole_b[3:0]) begin
+            $display("[%0t] ERR: P18 alias write @50 hit SCMCNTRL (%h)",
+                     $time, rd_val);
+            errors++;
+        end
+        if (u_dut.u_hang_prot_regfile.swr_on !== 1'b0) begin
+            $display("[%0t] ERR: P18 alias write @6C opened sl_sw_rst_on",
+                     $time);
+            errors++;
+        end
+        if ({u_dut.u_hang_prot_regfile.r_mb.wsel_q,
+             u_dut.u_hang_prot_regfile.r_mb.wdata_q} !== hole_cmd_b) begin
+            $display("[%0t] ERR: P18 hole write latched a CDC command", $time);
             errors++;
         end
         // v3.7 cov: STA_RCV[1] DONE W1C (outbound half of the v3.6 contract;

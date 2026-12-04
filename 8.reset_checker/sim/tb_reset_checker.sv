@@ -9,10 +9,10 @@
 // low = reset asserted, both high = released). A DIVERGENCE (p != m) is the
 // fault: DIV_A = p low only, DIV_B = m low only.
 //
-// Reset domains (spec): each rail runs through the house rst_sync wrapper
+// Reset domains (spec): each rail runs through the house fusa_rst_sync wrapper
 // (reset synchronizer: ASYNC assert, 2FF release) - the rails ARE resets;
 // p_s is exported as rst_sync. The counter/err async reset is rstn_pair_s
-// = rst_sync(rstn_pair): re-agreement asserts it ASYNC (instant debounce
+// = fusa_rst_sync(rstn_pair): re-agreement asserts it ASYNC (instant debounce
 // wipe of counter+err), divergence releases it through the 2FF (counting
 // starts 2 posedges after the rails diverge). Consequences asserted here:
 //   - err is LIVE: it self-clears the moment the rails re-agree (the
@@ -450,7 +450,7 @@ module tb_reset_checker;
         chk(esm_err == 1'b0, "T34 clean after DIV_B clear");
 
         //---------------------------------------------------------------------
-        // Phase 7: glitch filter + boundary. rst_sync architecture: the
+        // Phase 7: glitch filter + boundary. fusa_rst_sync architecture: the
         // counter-domain reset rstn_pair_s RELEASES through 2FF (counting
         // starts 2 posedges after the rails diverge) and ASSERTS with
         // zero latency on re-agreement (instant async wipe of counter and

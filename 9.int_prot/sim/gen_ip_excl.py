@@ -144,8 +144,8 @@ def toggle_family(scope, sig):
 
 def line_family(scope, line):
     if scope in ("INSTANCE: tb_int_prot.dut.u_int_prot", "MODULE: int_prot_core") \
-            and line in (188, 189):
-        return 188, "PARAM_POSEDGE: DUT POSEDGE_DETECT_ONLY=1, 全沿 XOR else 臂经参数常量折叠不可达"
+            and line in (192, 193):
+        return 192, "PARAM_POSEDGE: DUT POSEDGE_DETECT_ONLY=1, 全沿 XOR else 臂经参数常量折叠不可达"
     return None, None
 
 
@@ -213,7 +213,7 @@ TGL_HEADER = """// int_prot TRUE-COVERAGE toggle exclusions; regenerated from cu
 // 不排除通道/地址/复位/dup_err/write-selftest: TB T18-T20 已用真实激励或 FI 覆盖。
 """
 MISC_HEADER = """// int_prot TRUE-COVERAGE line/branch exclusions; regenerated from current raw holes only.
-// PARAM_POSEDGE: int_prot_core 的 POSEDGE_DETECT_ONLY 是 elaboration 参数; DUT=1 时 188/189 全沿 else 基本块不可达。
+// PARAM_POSEDGE: int_prot_core 的 POSEDGE_DETECT_ONLY 是 elaboration 参数; DUT=1 时 192/193 全沿 else 基本块不可达。
 // 无 cond/branch 排除: 当前 TB 已覆盖全部可达组合与分支。
 """
 write_el("tgl_struct_excl.el", TGL_HEADER, TGL_BLOCKS)

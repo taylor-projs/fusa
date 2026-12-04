@@ -48,6 +48,10 @@
 //       —— 与 T16(d) PERR5 / T17 WR_DROPPED 同为监视器自身故障源
 //   T13 静默类: 未映射地址 / 错实例访问 / 写 ID / 写 STA_RAW / 写 STA=0 /
 //       写 STA_CDC bit0 (CFG_BUSY 为 RO)
+//   T13b 高半区空洞守卫 (2026-12-03 修复): 0x24..0xF8 逐偏移读 0 + 向会
+//       别名到 RW 配置的空洞地址写"若别名就生效"的合法值 -> 寄存器面与
+//       影子不动、不发起 CDC 命令 (修前 addr[7:6] 不受检, 0x40/0x80/0xC0
+//       起镜像低地址寄存器)
 //   T14 复位清除 (含 scan_mode DFT 旁路 P0: 断言/释放即时透传) ->
 //       全默认恢复
 //   T15 **单功能拍捕获** (v2 头条保留): err 单个 mod_clk 拍 -> STA_ERR
@@ -329,6 +333,10 @@ module tb_dup_ctrl;
    endtask
 
    logic [31:0] rd;
+   logic [31:0] hole_b;        // T13b 空洞别名守卫: 寄存器基线值暂存
+   logic [35:0] hole_cmd_b;    // T13b: 锁存命令 {wsel_q, wdata_q} 基线 (空洞写
+                                //   不得发起 CDC 命令; req_t 是 toggle, 对偶数
+                                //   笔命令是盲的, 故比锁存值)
    // FI force RHS 静态暂存 (禁止自引用/自动变量 RHS)
    logic        fi_bit;
    logic [1:0]  fi_data2;
@@ -566,6 +574,45 @@ module tb_dup_ctrl;
       mbus_wr(A_STA, 32'h0000_0000);                 // bit0=0: 无清除事件
       wait_cmd();
       mbus_rd(A_STA, rd);    chk32("STA wr0 no event", rd, 32'h0000_0000);
+
+      //================ T13b 高半区空洞守卫 (2026-12-03 修复) ============
+      // 修前 range_ok 只比 wsel (=addr[5:2]) <= 8, addr[7:6] 不受检 ->
+      // 0x40/0x80/0xC0 起的偏移镜像到 0x00..0x20; T13 的 0x24 只盖了低半区.
+      // (a) 0x24..0xF8 逐偏移读 0 (此时 EN=F / FI=2, 旧译码下 0x40/0x48
+      //     等镜像读出必非 0, 非空检查);
+      // (b) 向会别名到 RW 配置的空洞地址写 "若别名就生效" 的合法值 ->
+      //     寄存器面与影子不动, 不发起 CDC 命令 (req_t 不翻).
+      $display("-- T13b upper-half hole guard (addr[7:6] alias)");
+      for (int k = 9; k <= 62; k++) begin                 // 0x24..0xF8
+         mbus_rd(16'h0000 + 16'd4 * k[15:0], rd);
+         chk32($sformatf("hole read %02h", 4 * k), rd, 32'h0000_0000);
+      end
+      mbus_rd(A_ID, rd);
+      chk32("ID still decodes", rd, 32'h5AFE_2002);
+      hole_cmd_b = {dut.u_dup_ctrl_regfile.r_mb.wsel_q,
+                    dut.u_dup_ctrl_regfile.r_mb.wdata_q};
+      mbus_rd(A_EN, hole_b);                              // CFG_EN 基线
+      mbus_wr(16'h0040, 32'h0000_0000);                   // 若别名: 关监测
+      wait_cmd();
+      mbus_rd(A_EN, rd);
+      chk32("EN untouched by write @40", rd, hole_b);
+      chk1("ena shadow untouched", dut.u_dup_ctrl_regfile.ena_gate, 1'b1);
+      mbus_rd(A_IEN, hole_b);                             // CFG_INJ_EN 基线
+      mbus_wr(16'h0044, 32'h0000_00AF);                   // 若别名: 布防 FI
+      wait_cmd();
+      mbus_rd(A_IEN, rd);
+      chk32("IEN untouched by write @44", rd, hole_b);
+      chk1("fi_o stays 0", (fi_o == 2'b00), 1'b1);
+      mbus_rd(A_FI, hole_b);                              // CFG_FI 基线
+      mbus_wr(16'h0048, 32'h0000_0001);                   // 若别名: FI := 01
+      wait_cmd();
+      mbus_rd(A_FI, rd);
+      chk32("FI untouched by write @48", rd, hole_b);
+      chk1("no CDC command launched",
+           ({dut.u_dup_ctrl_regfile.r_mb.wsel_q,
+             dut.u_dup_ctrl_regfile.r_mb.wdata_q} == hole_cmd_b), 1'b1);
+      mbus_rd(A_CDC, rd);
+      chk32("no WR_DROPPED", rd & 32'h0000_0002, 32'h0000_0000);
 
       //================ T14 复位清除 + scan 旁路 ==============
       $display("-- T14 reset clears all (+ scan_mode bypass)");

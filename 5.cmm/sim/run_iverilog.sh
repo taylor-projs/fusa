@@ -9,11 +9,11 @@ cd "$(dirname "$0")"
 OUT=cmm_sim.vvp
 rm -f "$OUT"
 
-iverilog -g2012 -DIVERILOG -o "$OUT" -s tb_cmm_top \
-    ../../common_modules/rst_sync.sv \
-    ../../common_modules/sync_dff.sv \
-    ../../common_modules/sync_2dff.sv \
-    ../../common_modules/reg_wrap.sv \
+iverilog -g2012 -DIVERILOG -DDG_SIM -DHW_VP -o "$OUT" -s tb_cmm_top \
+    ../../common_modules/rtl/fusa_rst_sync.sv \
+    ../../common_modules/rtl/sync_dff.sv \
+    ../../common_modules/rtl/sync_2dff.sv \
+    ../../common_modules/rtl/reg_wrap.sv \
     ../rtl/cmm_core.sv \
     ../rtl/cmm_regfile.sv \
     ../rtl/cmm_top.sv \

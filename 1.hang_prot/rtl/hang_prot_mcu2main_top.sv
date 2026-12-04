@@ -48,7 +48,7 @@ module hang_prot_mcu2main_top #(
     parameter int                            N_DIST_CLS = 2,   // 0 = only "others"
     parameter int                            CLS_LSB = 0,  // = nic1_master_num 宽度
     parameter int                            CLS_W   = 2,  // = nic0_master_num 宽度
-    parameter logic [(N_DIST_CLS > 0 ? N_DIST_CLS : 1)*CLS_W-1:0]    DIST_CLS_MASTER_IDS = '0,
+    parameter logic [(N_DIST_CLS > 0 ? N_DIST_CLS : 1)*CLS_W-1   :0] DIST_CLS_MASTER_IDS = '0,
     parameter logic [(N_DIST_CLS > 0 ? N_DIST_CLS : 1)*AXI_ID_W-1:0] DIST_CLS_REMAP_IDS  = '0,
     parameter logic [AXI_ID_W-1:0] AR_ID_REMAP = '0, // OTHER masters -> this
     parameter logic [AXI_ID_W-1:0] AW_ID_REMAP = '0, // all AWs -> this id
@@ -215,27 +215,21 @@ module hang_prot_mcu2main_top #(
     logic sk_fault_n_i;   // u_hang_prot_recover boundary-integrity rails
 
     //--------------------------------------------------------------------------
-    // aclk 域复位同步 (规则 26): 复位同步收编在 top, 下层不再自行例化 rst_sync.
+    // aclk 域复位同步 (规则 26): 复位同步收编在 top, 下层不再自行例化 fusa_rst_sync.
     //   u_aclk_rst    : rstn 同步到 ia_bus_aclk -> aclk_rstn, 给 core/recover/wskid
     //   u_aclk_reg_rst: mbus_rstn 同步到 ia_bus_aclk -> aclk_reg_rstn, 给 regfile
     //                   aclk 域 (故障保留: aclk 域单独复位时 sticky/影子不清)
     //--------------------------------------------------------------------------
     logic aclk_rstn;
     logic aclk_reg_rstn;
-    rst_sync #(
-       .SYNC_LVL_NUM(3   ),
-       .DEF_VAL     (1'b0)
-    ) u_aclk_rst (
+    fusa_rst_sync u_aclk_rst (
        .clk      (ia_bus_aclk),
        .rstn     (rstn       ),
        .scan_mode(scan_mode  ),
        .rstn_s   (aclk_rstn  )
     );
 
-    rst_sync #(
-       .SYNC_LVL_NUM(3   ),
-       .DEF_VAL     (1'b0)
-    ) u_aclk_reg_rst (
+    fusa_rst_sync u_aclk_reg_rst (
        .clk      (ia_bus_aclk  ),
        .rstn     (mbus_rstn    ),
        .scan_mode(scan_mode    ),

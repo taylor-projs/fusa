@@ -18,8 +18,8 @@ mkdir -p "$OUT"
 
 # filelist
 cat > "$OUT/filelist.f" <<EOF
-$ROOT/../common_modules/sync_2dff.sv
-$ROOT/../common_modules/reg_wrap.sv
+$ROOT/../common_modules/rtl/sync_2dff.sv
+$ROOT/../common_modules/rtl/reg_wrap.sv
 $RTL/int_prot_core.sv
 $RTL/int_prot_regfile.sv
 $RTL/int_prot_top.sv
@@ -38,7 +38,7 @@ CM="-cm line+cond+fsm+tgl+branch"
 if [ "$1" = "verdi" ]; then
    if [ ! -f "$OUT/$TOP.fsdb" ]; then echo "no $OUT/$TOP.fsdb, run sim first"; exit 1; fi
    shift
-   exec verdi -sverilog -f "$OUT/filelist.f" -top $TOP -ssf "$OUT/$TOP.fsdb" "$@"
+   exec verdi -sverilog +define+DG_SIM +define+HW_VP -f "$OUT/filelist.f" -top $TOP -ssf "$OUT/$TOP.fsdb" "$@"
 fi
 
 if [ "$1" = "cov" ]; then
@@ -52,7 +52,7 @@ fi
 
 echo "== vcs compile (with coverage) =="
 rm -rf "$OUT/simv.vdb"
-vcs -full64 -sverilog +v2k \
+vcs -full64 -sverilog +define+DG_SIM +define+HW_VP +v2k \
     -timescale=1ns/1ps \
     -debug_access+all -kdb -lca \
     $CM -cm_hier "$OUT/cov.cfg" -cm_dir "$OUT/simv.vdb" \

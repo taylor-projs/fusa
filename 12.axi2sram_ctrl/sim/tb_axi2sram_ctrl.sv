@@ -18,7 +18,7 @@
 //   STA_CDC[0]); axi 域事件 -> mbus 读出面 ~3-4 mbus 拍 —— 读状态前
 //   sta_wait().
 //
-//   T0  复位极性 + rst_sync scan_mode 旁路 (axi_rstn 契约)
+//   T0  复位极性 + fusa_rst_sync scan_mode 旁路 (axi_rstn 契约)
 //   T1  复位默认值 + ID + 初始化引擎 (busy 期间 awready=0, done 后全片
 //       零码字) + 整行读出 0
 //   T2  整行写读 (多行多图样) + W 先于 AW 到达 (wbuf 2 深) 无误报
@@ -36,9 +36,10 @@
 //   T13 CDC: 忙窗口第二写丢弃 + WR_DROPPED + W1C
 //   T14 计数器 SW 写 (经握手)
 //   T15 keyed 重扫 (全片清零) + 错 key 静默 + 收尾
-//   T16 BYPASS 配置流程 + 误翻守卫 (CFG_CTRL[1] keyed, 部署契约=初始
-//       化前一次配置): 配置自动全片重扫 + 部分写直写 (宏访问计数断言无
-//       RMW) + ECC 静默 + 误翻回 FuSa 守卫重扫 + RMW/注错恢复
+//   T16 v4.5 模式切换全软件流程 (CFG_CTRL 4bit 码字 + INIT_REQ): FuSa 建
+//       数据 → 0x00A0 切 bypass (不扫, 数据保留) + 部分写直写 (宏访问计数
+//       断言无 RMW) + ECC 静默 + 非法码拒绝 → 0x1AF 扫片回 FuSa + RMW/注错
+//       恢复
 //   T24 覆盖率补强系列: (a) mbus 命令在途奇偶 PERR_CMD (坏写阻断/读门
 //       控/W1C) (b) CFG_EN 监控关/开 + 非法码拒绝 (事件静默契约)
 //       (c) 注错位置铺开 word 高位/pos[4] (d) 高 id/user + 独占高位行
@@ -156,6 +157,7 @@ module tb_axi2sram_ctrl;
    //--------------------------------------------------------------------------
    logic esm_err, esm_err_n, esm_fault, esm_fault_n;
    logic reg_par_fault, reg_par_fault_n;
+   logic oc_sram_rdy_o;    // v4.5: SRAM 可访问电平 (axi_clk 域, 扫片挂起/扫片中/冻结=0)
 
    //--------------------------------------------------------------------------
    // DUT
@@ -213,6 +215,7 @@ module tb_axi2sram_ctrl;
       .axi_rresp      (axi_rresp      ),
       .axi_rlast      (axi_rlast      ),
       .axi_ruser      (axi_ruser      ),
+      .oc_sram_rdy_o (oc_sram_rdy_o ),
       .esm_err        (esm_err        ),
       .esm_err_n      (esm_err_n      ),
       .esm_fault      (esm_fault      ),
@@ -258,6 +261,32 @@ module tb_axi2sram_ctrl;
    // 宏访问计数 (T16 bypass 直写 vs FuSa RMW 对照断言)
    integer mac_wr_cnt = 0;
    integer mac_rd_cnt = 0;
+
+   // v4.5 oc_sram_rdy_o 在线检查 (电平 = SRAM 可访问): 扫片挂起/扫片中/
+   //   冻结期间必须为 0 (安全方向); 扫片末行写次数独立计数 (ini_last_cnt),
+   //   上升沿计数 ini_cnt. 硬件从不自动扫片 -> 复位后不应出现末行写
+   integer ini_cnt      = 0;     // 可访问上升沿计数
+   integer ini_last_cnt = 0;     // 扫片末行写入次数 (独立观测)
+   integer ini_errs     = 0;
+   logic   ini_prev     = 1'b0;  // 上一拍电平
+   always @(posedge axi_clk) begin
+      if ((oc_sram_rdy_o === 1'b1) && !ini_prev) begin
+         ini_cnt = ini_cnt + 1;
+      end
+      if ((oc_sram_rdy_o === 1'b1)
+          && (dut.u_axi2sram_ctrl_core.r.init_pend
+              || (dut.u_axi2sram_ctrl_core.r.st == 5'b10000)
+              || dut.u_axi2sram_ctrl_core.r.dp_fault)) begin
+         ini_errs = ini_errs + 1;
+         $display("[%0t] INIT-RDY-FAIL: ready while sweeping/pending/frozen", $time);
+      end
+      ini_prev = (oc_sram_rdy_o === 1'b1);
+      if ((dut.u_axi2sram_ctrl_core.r.st == 5'b10000)
+          && (&dut.u_axi2sram_ctrl_core.r.init_i)
+          && !dut.m_cen && dut.m_wen) begin
+         ini_last_cnt = ini_last_cnt + 1;
+      end
+   end
    always @(posedge axi_clk) begin
       if (!dut.m_cen) begin   // 低有效: 0=访问
          if (dut.m_wen) begin
@@ -599,6 +628,20 @@ module tb_axi2sram_ctrl;
             $display("[%0t] FAIL %s: got %b exp %b", $time, name, got, exp);
          end else begin
             $display("  PASS %s = %b", name, got);
+         end
+      end
+   endtask
+
+   task automatic chk9(input string        name,
+                       input logic [8:0]  got,
+                       input logic [8:0]  exp);
+      begin
+         checks = checks + 1;
+         if (got !== exp) begin
+            errors = errors + 1;
+            $display("[%0t] FAIL %s: got %h exp %h", $time, name, got, exp);
+         end else begin
+            $display("  PASS %s = %h", name, got);
          end
       end
    endtask
@@ -1197,6 +1240,29 @@ module tb_axi2sram_ctrl;
    integer bhold;
    integer t16w;
    integer t16r;
+   integer ini_base;
+   integer ini_base_r;
+
+   // v4.5: 等一次 SW 扫片末行写完成 (相对 base 计数), 断言扫片恰 +1、
+   //   可访问电平回 1、DONE=1 (扫片期间曾掉 0: 上升沿 +exp_rise)
+   task automatic ini_wait(input string  name,
+                           input integer base,
+                           input integer base_r,
+                           input integer exp_rise);
+      int n;
+      begin
+         n = 0;
+         while ((ini_last_cnt == base) && (n < 4000)) begin
+            n = n + 1;
+            @(posedge axi_clk);
+         end
+         repeat (8) @(posedge axi_clk);
+         chk32({name, " sweep +1"}, ini_last_cnt - base, 32'd1);
+         chk1 ({name, " oc_sram_rdy_o"}, oc_sram_rdy_o, 1'b1);
+         chk32({name, " rdy rises"}, ini_cnt - base_r, exp_rise);
+         chk1 ({name, " core DONE"}, dut.u_axi2sram_ctrl_core.r.init_done_st, 1'b1);
+      end
+   endtask
    logic [255:0] wd;
    logic [255:0] dexp;
    logic [255:0] rdat;
@@ -1205,6 +1271,10 @@ module tb_axi2sram_ctrl;
    logic         t23_tmp;      // force 注错静态暂存 (自引用 force = no-op 坑)
    logic [1:0]   t25_tmp2;     // T25 两位 Q/Q_n 注错暂存
    logic [8:0]   t25_pos;      // T25 ECC 注错位置循环值
+   logic [31:0]  t24_b;        // T24j2 空洞别名守卫: 寄存器基线值暂存
+   logic         t24_rq;       // T24j2: req_t 基线 (空洞写不得发起 CDC 命令)
+   logic         t24_bp;       // T24j2: bypass 影子基线
+   logic [1:0]   t24_init;     // T24j2: STA_INIT[1:0] 基线
 
    // T25 逐 reg_wrap 副本失配 FI: force 跨一个 posedge, release 后等副本
    // 回贴再检查 dup_err 已消失且 flt 粘滞保持 (不使用动态层次句柄).
@@ -1221,24 +1291,57 @@ module tb_axi2sram_ctrl;
          chk1({"T25 dup sticky ", TAG}, PATH.flt, 1'b1); \
       end
 
-   // T23 复位自愈: 重新复位 + 等初始化引擎扫完 (扫片写零 → refmem 同步清)
-   task automatic t23_reset();
-      int j;
+   // v4.5: ECC 使能 = 4bit 码字 0x30[3:0] (1111=开/0000=关-bypass, 复位
+   //   0000), INIT_REQ 在 [8]; 硬件从不自动扫片. 本 TB 以 FuSa 为基线:
+   //   按 SW 规程 "写 1111 -> 写 INIT_REQ -> poll DONE" 切到 FuSa 并刷 ECC
+   task automatic fusa_mode(input string name);
+      int n;
+      int base;
+      int base_r;
       begin
-         rstn = 1'b0;
-         repeat (4) @(negedge clk);
-         rstn = 1'b1;
-         for (j = 0; j < 256; j++) begin
-            refmem[j] = 256'h0;
-         end
-         k = 0;
+         base   = ini_last_cnt;
+         base_r = ini_cnt;
+         mbus_wr(RA_CTRL, 32'h0000_00AF);                // 1) ECC 开 (不扫)
+         cmd_wait();
+         repeat (8) @(negedge axi_clk);
+         chk32({name, " mode write: no sweep"}, ini_last_cnt - base, 32'd0);
+         chk1({name, " byp_swp=0 immediate"}, dut.u_axi2sram_ctrl_core.r.byp_swp, 1'b0);
+         mbus_wr(RA_CTRL, 32'h0000_01AF);                // 2) SW 触发刷 ECC
+         cmd_wait();
+         ini_wait({name, " SW ECC sweep"}, base, base_r, 1);
+         n = 0;
          mbus_rd(RA_INIT, rd);
-         while (((rd[1] !== 1'b1) || (rd[0] !== 1'b0)) && (k < 400)) begin
-            k = k + 1;
+         while (((rd[1] !== 1'b1) || (rd[0] !== 1'b0)) && (n < 400)) begin
+            n = n + 1;
             mbus_rd(RA_INIT, rd);
          end
-         chk1("T23 re-init done", rd[1], 1'b1);
-         chk1("T23 re-init not busy", rd[0], 1'b0);
+         chk32({name, " STA_INIT done/idle"}, rd[1:0], 32'h2);
+         mbus_rd(RA_CTRL, rd);
+         chk32({name, " ECC code=1111"}, rd, 32'h0000_000F);
+         for (int q = 0; q < DEPTH; q++) begin
+            refmem[q] = 256'h0;
+         end
+      end
+   endtask
+
+   // T23 复位自愈 (v4.5): 复位后硬件不扫片 -> 立即可访问 (bypass 默认),
+   //   随后按 SW 规程切 FuSa 并刷 ECC (fusa_mode 内 refmem 同步清零)
+   task automatic t23_reset();
+      int base;
+      begin
+         base = ini_last_cnt;
+         rstn = 1'b0;
+         repeat (4) @(negedge clk);
+         chk1("T23 reset oc_sram_rdy_o low in reset", oc_sram_rdy_o, 1'b0);
+         rstn = 1'b1;
+         repeat (30) @(negedge clk);
+         chk32("T23 reset: no HW auto sweep", ini_last_cnt - base, 32'd0);
+         chk1("T23 reset: rdy=1 (no sweep)", oc_sram_rdy_o, 1'b1);
+         mbus_rd(RA_INIT, rd);
+         chk32("T23 reset STA_INIT idle/not-done", rd, 32'h0);
+         mbus_rd(RA_CTRL, rd);
+         chk32("T23 reset ECC code default 0000 (bypass)", rd, 32'h0);
+         fusa_mode("T23");
       end
    endtask
 
@@ -1250,8 +1353,10 @@ module tb_axi2sram_ctrl;
       scan_mode = 1'b1;
       repeat (4) @(negedge axi_clk);
       chk1("T0 rstn=0 axi_rstn", dut.axi_rstn_s, 1'b0);
-      chk1("T0 rstn=0 awready", axi_awready, 1'b0);
-      chk1("T0 rstn=0 arready", axi_arready, 1'b0);
+      // ready 不门控 rstn: 复位期 master 必须 VALID=0, READY 为 don't-care
+      // (不会握手). 此处断言 ready 开放 = 无 INIT 挂起 (v4.5 上电不扫片).
+      chk1("T0 rstn=0 awready open (no init busy)", axi_awready, 1'b1);
+      chk1("T0 rstn=0 arready open (no init busy)", axi_arready, 1'b1);
       chk1("T0 rstn=0 rvalid", axi_rvalid, 1'b0);
       chk1("T0 rstn=0 bvalid", axi_bvalid, 1'b0);
       rstn = 1'b1;
@@ -1266,18 +1371,15 @@ module tb_axi2sram_ctrl;
 
       // ---------------- T1: 复位默认值 + 初始化引擎 ----------------
       $display("== T1 reset defaults + init engine ==");
-      repeat (10) @(negedge clk);
+      repeat (30) @(negedge clk);
       @(negedge axi_clk);
-      chk1("T1 init busy awready=0", axi_awready, 1'b0);
-      chk1("T1 init busy arready=0", axi_arready, 1'b0);
-      k = 0;
+      // v4.5: 上电不自动扫片 -> 复位释放即可访问 (bypass 默认, 非 FuSa 直接用)
+      chk1("T1 no auto init: awready=1", axi_awready, 1'b1);
+      chk1("T1 no auto init: arready=1", axi_arready, 1'b1);
+      chk1("T1 oc_sram_rdy_o=1 after reset", oc_sram_rdy_o, 1'b1);
+      chk32("T1 no HW sweep after reset", ini_last_cnt, 32'd0);
       mbus_rd(RA_INIT, rd);
-      while (((rd[1] !== 1'b1) || (rd[0] !== 1'b0)) && (k < 400)) begin
-         k = k + 1;
-         mbus_rd(RA_INIT, rd);
-      end
-      chk1("T1 init done", rd[1], 1'b1);
-      chk1("T1 init not busy", rd[0], 1'b0);
+      chk32("T1 STA_INIT busy=0 done=0", rd, 32'h0);
       mbus_rd(RA_ID, rd);
       chk32("T1 ID", rd, 32'h5AFE_A201);
       mbus_rd(RA_EN, rd);
@@ -1298,6 +1400,16 @@ module tb_axi2sram_ctrl;
       chk32("T1 STA_EXC", rd, 32'h0);
       mbus_rd(RA_LAT, rd);
       chk32("T1 STA_LAT", rd, 32'h0);
+      // v4.4: CFG_CTRL[3:0] = ECC 码字, 复位 0000 = ECC 关 (bypass 默认)
+      mbus_rd(RA_CTRL, rd);
+      chk32("T1 CFG_CTRL default (ECC code 0000, bypass)", rd, 32'h0000_0000);
+      chk1("T1 bypass shadow default 1", dut.bypass, 1'b1);
+      chk1("T1 data plane bypass (byp_swp=1)", dut.u_axi2sram_ctrl_core.r.byp_swp, 1'b1);
+      // 非 FuSa 场景: 上电后直接使用 (bypass 裸读写, 部分写直写)
+      wr1(13'h00C0 << 5, tpat(16'hC0), 32'hFFFF_FFFF);
+      wr1(13'h00C0 << 5, tpat(16'h3C), 32'h0000_0F00);   // 部分写 (bypass 直写)
+      rd1(13'h00C0 << 5);
+      fusa_mode("T1");
       @(negedge axi_clk);
       // v3.7 接受直授: 空闲无竞争 → 双口 ready 同开 (单侧请求当拍授予);
       // rac 复位读侧只在同拍双 valid 竞争时可见 (AR 先赢, AW 次拍直授)
@@ -1585,7 +1697,7 @@ module tb_axi2sram_ctrl;
                mbus_wr(RA_I2, inj_val(9'd12, 4'b0000));
             end
             8: begin
-               mbus_wr(RA_CTRL, 32'h0000_00A0);          // key + [0]=0 无重扫
+               mbus_wr(RA_CTRL, 32'h0000_00AF);          // v4.4: 码字 1111, 无 INIT_REQ 不重扫
             end
             default: begin
                // 3/4/5/6/9: 跟随型/读出面/W1C 型 —— 直接 W1C 即愈
@@ -1653,14 +1765,19 @@ module tb_axi2sram_ctrl;
 
       // ---------------- T15: keyed 重扫 + 错 key 静默 ----------------
       $display("== T15 re-init ==");
+      ini_base   = ini_last_cnt;
       mbus_wr(RA_CTRL, 32'h0000_0001);                   // key=0000: 无效果
       cmd_wait();
       sta_wait();
       mbus_rd(RA_INIT, rd);
       chk1("T15 wrong key no busy", rd[0], 1'b0);
+      chk32("T15 wrong key no sweep", ini_last_cnt - ini_base, 32'd0);
       wr1(13'h000B << 5, tpat(16'hB), 32'hFFFF_FFFF);
       cmd_wait();
-      mbus_wr(RA_CTRL, 32'h0000_00A1);                   // key=1010 + INIT_REQ
+      ini_base   = ini_last_cnt;
+      ini_base_r = ini_cnt;
+      mbus_wr(RA_CTRL, 32'h0000_01AF);                   // 码字 1111 + INIT_REQ (SW 刷 ECC)
+      ini_wait("T15 SW re-init", ini_base, ini_base_r, 1);
       k = 0;
       mbus_rd(RA_INIT, rd);
       while (((rd[1] !== 1'b1) || (rd[0] !== 1'b0)) && (k < 400)) begin
@@ -1675,21 +1792,32 @@ module tb_axi2sram_ctrl;
       rd1(13'h000B << 5);
       rd1(13'h0003 << 5);
 
-      // ---------------- T16: BYPASS 配置流程 + 误翻守卫 (ECC+RMW 旁路) ----------------
-      $display("== T16 bypass configuration + misflip guard ==");
-      // 置位 (key=1010 BYPASS=1): 影子跨域, core 检测模式切换自动全片重扫
-      mbus_wr(RA_CTRL, 32'h0000_00A2);
+      // ---------------- T16: 场景切换 (v4.5 SW 规程) ----------------
+      $display("== T16 FuSa <-> non-FuSa switch (SW-only sweep) ==");
+      // a) FuSa 下写一行, FuSa -> 非 FuSa: 只写 0000, 不扫片, 立即生效,
+      //    旁路读出原数据 (码字数据场即原数据)
+      wr1(13'h000F << 5, tpat(16'hF), 32'hFFFF_FFFF);
+      ini_base = ini_last_cnt;
+      mbus_wr(RA_CTRL, 32'h0000_00A0);
       cmd_wait();
-      k = 0;
-      mbus_rd(RA_INIT, rd);
-      while ((rd[0] !== 1'b0) && (k < 400)) begin
-         k = k + 1;
-         mbus_rd(RA_INIT, rd);
-      end
-      chk1("T16 bypass resweep not busy", rd[0], 1'b0);
+      repeat (8) @(negedge axi_clk);
+      chk32("T16 FuSa->bypass: no sweep", ini_last_cnt - ini_base, 32'd0);
+      chk1("T16 byp_swp=1 immediate", dut.u_axi2sram_ctrl_core.r.byp_swp, 1'b1);
+      chk1("T16 rdy stays 1", oc_sram_rdy_o, 1'b1);
       mbus_rd(RA_CTRL, rd);
-      chk1("T16 BYPASS readback", rd[1], 1'b1);
-      rd1(13'h0000 << 5);                                // 裸零重扫
+      chk32("T16 ECC code=0000", rd, 32'h0);
+      rd1(13'h000F << 5);                                // 数据保留 (旁路读)
+      // 非法码字整写拒绝 (0011 + key): 模式不变
+      mbus_wr(RA_CTRL, 32'h0000_00A3);
+      cmd_wait();
+      mbus_rd(RA_CTRL, rd);
+      chk32("T16 illegal code rejected", rd, 32'h0);
+      // 非法码字 + INIT_REQ 也不触发扫片
+      ini_base = ini_last_cnt;
+      mbus_wr(RA_CTRL, 32'h0000_01A5);
+      cmd_wait();
+      repeat (8) @(negedge axi_clk);
+      chk32("T16 illegal code + INIT_REQ: no sweep", ini_last_cnt - ini_base, 32'd0);
       // 部分写直写: 宏无读访问 (无 RMW), 单拍写
       wr1(13'h0010 << 5, tpat(16'h10), 32'hFFFF_FFFF);   // 基线整行
       repeat (4) @(negedge axi_clk);
@@ -1723,18 +1851,32 @@ module tb_axi2sram_ctrl;
       chk32("T16 CNT_CERR inert", rd, 32'h0);
       mbus_wr(RA_I1, inj_val(9'd5, 4'b0000));
       cmd_wait();
-      // 切回 FuSa (BYPASS=0): 再全片重扫 (码字格式), RMW 恢复
-      mbus_wr(RA_CTRL, 32'h0000_00A0);
+      // b) 非 FuSa -> FuSa: 写 1111 (立即生效, 不扫片) -> SW 触发刷 ECC
+      //    -> poll DONE -> 再使用 (期间 TB 不访问 SRAM = SW 契约)
+      ini_base   = ini_last_cnt;
+      ini_base_r = ini_cnt;
+      mbus_wr(RA_CTRL, 32'h0000_00AF);
       cmd_wait();
+      repeat (20) @(negedge clk);
+      chk32("T16 mode 1111 w/o INIT_REQ: no sweep", ini_last_cnt - ini_base, 32'd0);
+      chk1("T16 byp_swp=0 immediate", dut.u_axi2sram_ctrl_core.r.byp_swp, 1'b0);
+      mbus_rd(RA_INIT, rd);
+      chk1("T16 DONE still set from last sweep", rd[1], 1'b1);
+      mbus_wr(RA_CTRL, 32'h0000_01AF);
+      cmd_wait();
+      ini_wait("T16 SW ECC sweep", ini_base, ini_base_r, 1);
       k = 0;
       mbus_rd(RA_INIT, rd);
-      while ((rd[0] !== 1'b0) && (k < 400)) begin
+      while (((rd[1] !== 1'b1) || (rd[0] !== 1'b0)) && (k < 400)) begin
          k = k + 1;
          mbus_rd(RA_INIT, rd);
       end
-      chk1("T16 fusa resweep not busy", rd[0], 1'b0);
+      chk32("T16 STA_INIT done/idle", rd, 32'h2);
       mbus_rd(RA_CTRL, rd);
-      chk1("T16 BYPASS cleared", rd[1], 1'b0);
+      chk32("T16 ECC code=1111", rd, 32'h0000_000F);
+      for (int q = 0; q < DEPTH; q++) begin
+         refmem[q] = 256'h0;
+      end
       wr1(13'h0013 << 5, tpat(16'h13), 32'hFFFF_FFFF);
       repeat (4) @(negedge axi_clk);
       t16r = mac_rd_cnt;
@@ -2509,7 +2651,82 @@ module tb_axi2sram_ctrl;
       mbus_rd(RA_LAT, rd);
       chk32("T24c STA_LAT inj2 260", rd,
             (13'h002B << 11) | 9'd260);
+
+      // (l) CFG_INJ 读回 pos[8] (v4.6): image 保存范围 [18:0]->[19:0].
+      //     修前: pos>=256 读回丢 pos[8] (260 读成 4), 且纠正写回把 pos[8] 清 0.
+      $display("== T24l CFG_INJ readback pos[8] + image/shadow consistency ==");
+      // T24c 末次写 i2 = inj_val(260, nib 0) (关注错): 读回全值 + 与影子
+      // 端口逐位相等. pos[8]=1 是 v4.6 修复点 (修前读回 0x20a0 = pos 4)
+      mbus_rd(RA_I2, rd);
+      chk32("T24l INJ2 readback pos 260", rd, inj_val(9'd260, 4'b0000));
+      chk9 ("T24l INJ2 rd pos === inj2_pos", rd[19:11], dut.inj2_pos);
+      chk1 ("T24l INJ2 rd nib === off", rd[0], dut.inj2_on);
+      // i1 逐值扫: pos[8]:0/1 x 关/开, 影子端口同步比对
+      t25_pos = 9'd4;                                            // pos[8]=0
+      for (int ti = 0; ti < 2; ti++) begin
+         for (int tn = 0; tn < 2; tn++) begin
+            mbus_wr(RA_I1, inj_val(t25_pos, tn ? 4'b1111 : 4'b0000));
+            cmd_wait();
+            mbus_rd(RA_I1, rd);
+            chk32({"T24l INJ1 rd pos=", ti ? "260" : "4",
+                   " nib=", tn ? "F" : "0"},
+                  rd, inj_val(t25_pos, tn ? 4'b1111 : 4'b0000));
+            chk9 ("T24l INJ1 rd pos === inj1_pos", rd[19:11], dut.inj1_pos);
+            chk1 ("T24l INJ1 rd nib === on", rd[0], dut.inj1_on);
+         end
+         t25_pos = 9'd260;                                       // pos[8]=1
+      end
+      // 数据位 SEU 只检不纠: 此时 i1 = pos 260/nib F. force 翻 pos[8] 本身
+      // (非码字段) -> 奇偶失配 flt 置位, pos 不被纠正 (读到的是被翻的 4),
+      // 码字段不受影响. 影子 (axi 域) 未被扰动, 仍为 260.
+      @(negedge clk);
+      t23_tmp = dut.u_axi2sram_ctrl_regfile.u_w_i1.r.data_q[19];
+      force dut.u_axi2sram_ctrl_regfile.u_w_i1.r.data_q[19] = ~t23_tmp;
+      @(posedge clk);
+      @(negedge clk);
+      release dut.u_axi2sram_ctrl_regfile.u_w_i1.r.data_q[19];
+      repeat (2) @(posedge clk);
+      mbus_rd(RA_PAR, rd);
+      chk1 ("T24l INJ1 image PERR flt set", rd[3], 1'b1);       // PERR1 = bit 2+1
+      mbus_rd(RA_I1, rd);
+      chk9 ("T24l INJ1 rd pos after pos[8] SEU (uncorrected)", rd[19:11], 9'd4);
+      chk9 ("T24l INJ1 shadow pos unaffected", dut.inj1_pos, 9'd260);
+      // 码字段纠 1bit 写回 (dec4.fix): 写回值必须原样保住 pos[8].
+      // 重写合法值 pos 260/nib F, 再 force 翻 nib[0] (1111->1110, 单 bit
+      // 码字错, 最近邻 1111) -> dec4.fix=1 触发纠正写回, 读回须 = 260/F
+      // (修前: 写回拼接只保 [18:11], pos[8] 被清成 4).
+      mbus_wr(RA_PAR, 32'h0000_0FFF);
+      cmd_wait();
+      mbus_wr(RA_I1, inj_val(9'd260, 4'b1111));
+      cmd_wait();
+      @(negedge clk);
+      t23_tmp = dut.u_axi2sram_ctrl_regfile.u_w_i1.r.data_q[0];
+      force dut.u_axi2sram_ctrl_regfile.u_w_i1.r.data_q[0] = ~t23_tmp;
+      @(posedge clk);
+      @(negedge clk);
+      release dut.u_axi2sram_ctrl_regfile.u_w_i1.r.data_q[0];
+      repeat (2) @(posedge clk);
+      mbus_rd(RA_I1, rd);
+      chk32("T24l INJ1 rd after nib fix (pos[8] kept)", rd, inj_val(9'd260, 4'b1111));
+      chk9 ("T24l INJ1 rd pos === inj1_pos (fixed)", rd[19:11], dut.inj1_pos);
+      mbus_wr(RA_PAR, 32'h0000_0FFF);
+      cmd_wait();
+      mbus_wr(RA_I1, inj_val(9'd260, 4'b0000));                  // 收尾: 关注错
+      cmd_wait();
+      // i2 开/关两态读回 (两通道此时均关, 不触发注错; T24l 期间无 AXI 访问)
+      mbus_wr(RA_I2, inj_val(9'd260, 4'b1111));
+      cmd_wait();
+      mbus_rd(RA_I2, rd);
+      chk32("T24l INJ2 readback pos 260 on", rd, inj_val(9'd260, 4'b1111));
+      chk9 ("T24l INJ2 rd pos === inj2_pos (on)", rd[19:11], dut.inj2_pos);
+      chk1 ("T24l INJ2 on === 1", dut.inj2_on, 1'b1);
+      mbus_wr(RA_I2, inj_val(9'd260, 4'b0000));
+      cmd_wait();
+      mbus_rd(RA_I2, rd);
+      chk32("T24l INJ2 readback pos 260 off", rd, inj_val(9'd260, 4'b0000));
+      chk1 ("T24l INJ2 on === 0", dut.inj2_on, 1'b0);
       mbus_wr(RA_STA, 32'h1);
+      cmd_wait();
       cmd_wait();
 
       // (d) 高 id/user + 独占高位行 + 奇偏移窄传输
@@ -2699,6 +2916,71 @@ module tb_axi2sram_ctrl;
       cmd_wait();
       mbus_rd(RA_EN, rd);                               // 寄存器面未受扰
       chk32("T24j regs intact", rd, 32'h0000_000F);
+
+      // (j2) 高半区空洞 (v4.6, 评审④): 修前 range_ok 只比 wsel (=addr[6:2])
+      //      <= 15, addr[7] 不受检 -> 0x80..0xBC 别名到 0x00..0x3C. 上面的
+      //      0x40 用例只盖了低半区. 这里: 全部空洞偏移读 0; 向会别名到配置
+      //      寄存器的空洞地址写"若别名就生效"的合法值 -> 寄存器面与影子
+      //      不动, 不扫片, 不发起 CDC 命令.
+      $display("== T24j2 upper-half hole alias guard (addr[7]) ==");
+      for (int k = 1; k <= 47; k++) begin                 // 0x40..0xF8
+         mbus_rd(RA_SNW + 16'd4 * k[15:0], rd);
+         chk32($sformatf("T24j2 hole read %02h", 4 * (k + 15)), rd, 32'h0);
+      end
+      mbus_rd(RA_ID, rd);
+      chk32("T24j2 ID still decodes", rd, 32'h5AFE_A201);
+      t24_rq = dut.u_axi2sram_ctrl_regfile.r_mb.req_t;
+      t24_bp = dut.bypass;
+      ini_base = ini_last_cnt;
+      // 0x80 -> CFG_EN: 合法码 0000 (若别名 = 关监控)
+      mbus_rd(RA_EN, t24_b);
+      mbus_wr(16'h0080, 32'h0000_0000);
+      cmd_wait();
+      mbus_rd(RA_EN, rd);
+      chk32("T24j2 EN untouched by write @80", rd, t24_b);
+      chk1 ("T24j2 mon_en untouched", dut.mon_en, 1'b1);
+      // 0x84 -> CFG_INJ1: 合法 key + 码 (若别名 = 布防注错)
+      mbus_rd(RA_I1, t24_b);
+      mbus_wr(16'h0084, inj_val(9'd23, 4'b1111));
+      cmd_wait();
+      mbus_rd(RA_I1, rd);
+      chk32("T24j2 INJ1 untouched by write @84", rd, t24_b);
+      chk1 ("T24j2 inj1_on stays 0", dut.inj1_on, 1'b0);
+      // 0xA4 -> CNT_DERR: RW 计数器
+      mbus_rd(RA_DC, t24_b);
+      mbus_wr(16'h00A4, 32'h5555_5555);
+      cmd_wait();
+      mbus_rd(RA_DC, rd);
+      chk32("T24j2 CNT_DERR untouched by write @A4", rd, t24_b);
+      // 0xB0 -> CFG_CTRL: 两次合法 keyed 写分开判定 (若别名: 第一次切
+      //      bypass, 第二次 ECC 开 + INIT_REQ 扫片; 合起来净效果会抵消)
+      mbus_rd(RA_CTRL, t24_b);
+      mbus_rd(RA_INIT, rd);
+      t24_init = rd[1:0];
+      mbus_wr(16'h00B0, 32'h0000_00A0);
+      cmd_wait();
+      repeat (8) @(posedge axi_clk);
+      mbus_rd(RA_CTRL, rd);
+      chk32("T24j2 CFG_CTRL untouched by write @B0 (bypass)", rd, t24_b);
+      chk1 ("T24j2 bypass shadow untouched (@B0 0x00A0)", dut.bypass, t24_bp);
+      mbus_wr(16'h00B0, 32'h0000_01AF);
+      cmd_wait();
+      repeat (320) @(posedge axi_clk);                   // > 全片扫片时长
+      mbus_rd(RA_CTRL, rd);
+      chk32("T24j2 CFG_CTRL untouched by write @B0 (init)", rd, t24_b);
+      chk32("T24j2 no sweep from INIT_REQ @B0", ini_last_cnt - ini_base, 32'd0);
+      chk1 ("T24j2 bypass shadow untouched (@B0 0x1AF)", dut.bypass, t24_bp);
+      mbus_rd(RA_INIT, rd);
+      chk32("T24j2 STA_INIT unchanged", rd[1:0], {30'h0, t24_init});
+      // 两个高半区边界: 0x7C (wsel=31, 低半区顶端) 与 0x80 均读 0
+      mbus_rd(16'h007C, rd);
+      chk32("T24j2 0x7C hole", rd, 32'h0);
+      mbus_rd(16'h0080, rd);
+      chk32("T24j2 0x80 hole after write", rd, 32'h0);
+      chk1 ("T24j2 no CDC command launched", dut.u_axi2sram_ctrl_regfile.r_mb.req_t,
+            t24_rq);
+      mbus_rd(RA_CDC, rd);
+      chk1 ("T24j2 no WR_DROPPED", rd[1], 1'b0);
       t23_reset();                                      // 末态清扫: 粘滞诊断位回 0
       sta_wait();
       mbus_rd(RA_SNC, rd);
@@ -2816,6 +3098,30 @@ module tb_axi2sram_ctrl;
       wr1(13'h0055 << 5, tpat(16'h55), 32'hFFFF_FFFF);
       mbus_wr(RA_STA, 32'hF);
       cmd_wait();
+
+      // (b2) 2 的幂位置全覆盖 (2026-12-04): inj_mask 的 "2 幂位置 -> 汉明位"
+      //      分支由 $clog2(pos) (综合不接受非常量数学函数) 改写为常量循环,
+      //      9 个汉明位 h[0..8] = 位置 1,2,4,...,256 逐一激励 —— 上面 T25b 只
+      //      打过位置 256. 每个位置: 写通路注错一次 + 读出纠正交付, 核对
+      //      仅 CERR 与快照综合症 = 位置值.
+      $display("== T25b2 power-of-two injection positions h[0..8] ==");
+      for (int kk = 0; kk < 9; kk++) begin
+         t25_pos = 9'd1 << kk;
+         mbus_wr(RA_I1, inj_val(t25_pos, 4'b1111));
+         cmd_wait();
+         wr1(13'h005A << 5, tpat(16'h5A), 32'hFFFF_FFFF);
+         mbus_wr(RA_I1, inj_val(t25_pos, 4'b0000));
+         cmd_wait();
+         rd1(13'h005A << 5);                            // 纠正后 = 原数据
+         sta_wait();
+         mbus_rd(RA_STA, rd);
+         chk32($sformatf("T25b2 pos %0d: CERR only", t25_pos), rd[1:0], 32'h1);
+         mbus_rd(RA_LAT, rd);
+         chk32($sformatf("T25b2 pos %0d: STA_LAT syn", t25_pos), rd,
+               (13'h005A << 11) | {23'h0, t25_pos});
+         mbus_wr(RA_STA, 32'h3);
+         cmd_wait();
+      end
 
       // c) 计数器饱和与 Q/Q_n 自愈, mbus 锁存副本和 FLT_TEST 副本.
       $display("== T25c counter saturation and duplicate rails ==");
@@ -3116,6 +3422,16 @@ module tb_axi2sram_ctrl;
                   $time, rail_errs);
       end else begin
          $display("  PASS ESM dual-rail monitor");
+         checks = checks + 1;
+      end
+      // v4.2: 就绪电平只在复位后首扫上升, 运行期重扫不掉
+      if (ini_errs != 0) begin
+         errors = errors + 1;
+         $display("[%0t] FAIL oc_sram_rdy_o monitor: errs=%0d rises=%0d sweeps=%0d",
+                  $time, ini_errs, ini_cnt, ini_last_cnt);
+      end else begin
+         $display("  PASS oc_sram_rdy_o monitor (%0d rises / %0d sweeps)",
+                  ini_cnt, ini_last_cnt);
          checks = checks + 1;
       end
       if (errors == 0) begin

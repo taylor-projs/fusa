@@ -159,10 +159,10 @@ A2: 总线空闲
 
 复位方案（规则 26）：
 
-- **mbus 域**寄存器直接复位于 `mbus_rstn`，不在 mbus_clk 域例化 `rst_sync`；
+- **mbus 域**寄存器直接复位于 `mbus_rstn`，不在 mbus_clk 域例化 `fusa_rst_sync`；
 - **regfile mod 域**的 `mod_rstn` 是输入端口：`edc_core` 顶层 `u_mod_rst`
   将 `mbus_rstn` 同步到 `axi_clk`（即 mod_clk）得到 `mod_rstn_s` 后下发，
-  供同步链、cfg 影子与 err/fault sticky 使用；本模块不再自行例化 `rst_sync`；
+  供同步链、cfg 影子与 err/fault sticky 使用；本模块不再自行例化 `fusa_rst_sync`；
 - **CHK 站点引擎**另由 `edc_core` 顶层 `u_axi_rst` 将 `axi_rstn` 同步到
   `axi_clk` 得到 `axi_rstn_s` 后复位，与 regfile mod 域复位通路分开；
 - **AXI 域单独复位**时，CHK 引擎复位，但 regfile mod 域的 cfg 影子与

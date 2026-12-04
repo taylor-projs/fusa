@@ -46,7 +46,8 @@
 //     - enable 由 regfile 的 4bit 编码使能解码而来 (1111 才开,
 //       任何翻转向关, fail-safe), 原设计为裸 1bit;
 //     - spi/spi_chk 同步链由手写触发器链改为 sync_2dff 标准单元
-//       例化 (RST_VAL 保持互补空闲电平: spi 侧 0 / chk 侧 1).
+//       例化 (互补空闲电平: spi 侧 0 / chk 侧 1 —— 同步单元复位值固定 0,
+//       chk 侧进出同步器各取反一次).
 //
 //   参数约束:
 //     - FUSA_STA_INT_TIMEOUT 必须为 2 的幂 (diff_cnt 宽度 =
@@ -126,16 +127,18 @@ module int_prot_core #(
 
    //--------------------------------------------------------------------------
    // 同步链: sync_2dff 标准单元例化 (永久设计方法, 不内联手写链)
-   //   STAGES = SYNC_STAGE (2|3); RST_VAL 保持原设计互补空闲电平:
-   //   spi 侧 0 / chk 侧 1
+   //   STAGES = SYNC_STAGE (2|3)。同步单元复位值固定为 0 (RST_VAL 参数已退役),
+   //   互补空闲电平仍保持原设计: spi 侧 0 / chk 侧 1 —— chk 侧进同步器前
+   //   取反、出同步器后再取反 (移位链对取反线性, 逐拍等价于原 RST_VAL 全 1:
+   //   复位期间 chk_sync_q = ~0 = 1, 与 spi_sync_q = 0 互补)
    //--------------------------------------------------------------------------
    logic [NUM_INT-1:0] spi_sync_q;
+   logic [NUM_INT-1:0] chk_sync_qn;    // 同步器输出 (= chk 的反相, 复位 0)
    logic [NUM_INT-1:0] chk_sync_q;
 
    sync_2dff #(
-      .WIDTH  (NUM_INT        ),
-      .RST_VAL({NUM_INT{1'b0}}),
-      .STAGES (SYNC_STAGE     )
+      .WIDTH (NUM_INT        ),
+      .STAGES(SYNC_STAGE     )
    ) u_spi_sync (
       .clk (clk       ),
       .rstn(rstn      ),
@@ -144,15 +147,16 @@ module int_prot_core #(
    );
 
    sync_2dff #(
-      .WIDTH  (NUM_INT        ),
-      .RST_VAL({NUM_INT{1'b1}}),
-      .STAGES (SYNC_STAGE     )
+      .WIDTH (NUM_INT      ),
+      .STAGES(SYNC_STAGE   )
    ) u_chk_sync (
-      .clk (clk       ),
-      .rstn(rstn      ),
-      .d   (chk_in    ),
-      .q   (chk_sync_q)
+      .clk (clk        ),
+      .rstn(rstn       ),
+      .d   (~chk_in    ),
+      .q   (chk_sync_qn)
    );
+
+   assign chk_sync_q = ~chk_sync_qn;
 
    //--------------------------------------------------------------------------
    // 通道末端选择 (常量选择, 综合期折叠):

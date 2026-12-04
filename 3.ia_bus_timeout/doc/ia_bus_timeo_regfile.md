@@ -1,7 +1,8 @@
 # ia_timeo_gen_regfile 寄存器说明
 
-**模块**：`ia_bus_timeo_regfile`（[ia_bus_timeo_regfile.sv](../rtl/ia_bus_timeo_regfile.sv)）+ 每寄存器 `reg_wrap` 实例（[reg_wrap.sv](../../common_modules/reg_wrap.sv)）**参考**：TI Hercules RM57Lx TRM SPNU562A ch.3 SCM 寄存器模型
-**文档版本**：v1.4（2026-11-09）——聚合器 `ia_bus_timeo_top` 新增 **ESM 通路自测 0x28 CFG_ESMTEST**（PATH_SELFTEST：key=1010 + [7:4] 通道掩码 OR 进四路 ESM 输出，PERR 组扩到 0..5、REGSEL 0..5）；确立 **ESM 单端集成契约**（末段连正轨 + `*_n` 悬空保留，残余文档化，潜藏故障覆盖改周期 PATH_SELFTEST，片内段双轨不变）
+**模块**：`ia_bus_timeo_regfile`（[ia_bus_timeo_regfile.sv](../rtl/ia_bus_timeo_regfile.sv)）+ 每寄存器 `reg_wrap` 实例（[reg_wrap.sv](../../common_modules/rtl/reg_wrap.sv)）**参考**：TI Hercules RM57Lx TRM SPNU562A ch.3 SCM 寄存器模型
+**文档版本**：v1.5（2026-12-03）——**mbus 偏移译码修复**：范围检查改为比较 `addr[7:2]`（`range_ok = (addr[7:2] <= 0x0A) || id_sel`），0x2C..0xFB 整段为保留空洞（读 0 / 写忽略 / 不发起 CDC 命令）。修前只比 `wsel = addr[5:2]`，`addr[7:6]` 不受检，0x40/0x80/0xC0 起的偏移镜像到 0x00..0x28 —— 地址线翻转可把本应落空洞的访问变成对真实寄存器的写。TB P9 由"只读不断言"改为逐偏移断言 + 别名写守卫；回归 TB PASS，结构排除后五指标 100.00
+**前版**：v1.4（2026-11-09）——聚合器 `ia_bus_timeo_top` 新增 **ESM 通路自测 0x28 CFG_ESMTEST**（PATH_SELFTEST：key=1010 + [7:4] 通道掩码 OR 进四路 ESM 输出，PERR 组扩到 0..5、REGSEL 0..5）；确立 **ESM 单端集成契约**（末段连正轨 + `*_n` 悬空保留，残余文档化，潜藏故障覆盖改周期 PATH_SELFTEST，片内段双轨不变）
 **前版**：v1.3（2026-11-08）——**单端口独立 IP 化**：删除 `NUM_M` 多主控聚合（观测口 12 tap 全部标量化，内部流固定 `NUM_IA=2`：RD=bit0 / WR=bit1）；FUSRC 固定 7 位；监控核更名 `ia_bus_timeo_core.sv`→`ia_bus_timeo_mon.sv` 并与 regfile 打包成**单口 mbus leaf IP `ia_bus_timeo_core`**；新增两级聚合器 `ia_bus_timeo_top`（§9）；mbus 读回程补 `rpar = ^rdata`；ESM 双轨改为 rail 寄存器面镜像（复位即空闲互补 `1010`）；ID 升版 `0x4941_0002`
 **前版**：v1.2（2026-11-06）——寄存器地图统一到 house standard：SCMREGPARSTAT 更名 STA_PAR（字段重排 bit = 2+组号）、自检键从 SCMCNTRL 拆出独立 CFG_REGST 0x28（house key 1010）、新增 ID 0xFC 殿后
 **更早**：v1.1（2026-10-29）——配置接口由 APB3 更换为 mbus leaf（单拍 `ce`、零等待、命令奇偶 `par`、无 wait/error 通道）
@@ -41,7 +42,7 @@ mbus leaf 协议要点（与 apb2mbus 桥一致）：`ce` 单拍选通；`addr[1
 | `rdata` | out | 32 | 读数据，组合返回、零等待（`ce` 当拍有效） |
 | `rpar` | out | 1 | 读回程偶校验 `^rdata`，**无条件组合驱动**（mbus leaf 契约）：未选中/坏命令时 rdata=0 → rpar=0，集成侧 OR 网合并且桥侧检出后 pslverr（与 rdata 同为组合直采类，SDC datapath_only 集合同类 +1 bit） |
 
-无 `pready`/`pslverr`：读零等待；写 fire-and-forget，跨域靠 toggle 握手（§4.1），忙时的写被丢弃并置 `WR_DROPPED`；非对齐/越界/写只读访问静默忽略。
+无 `pready`/`pslverr`：读零等待；写 fire-and-forget，跨域靠 toggle 握手（§4.1），忙时的写被丢弃并置 `WR_DROPPED`；非对齐/越界/写只读访问静默忽略。**合法偏移只有 0x00..0x28 与 0xFC（ID）**；0x2C..0xFB 是保留空洞（读 0 / 写忽略，不发起 CDC 命令）—— v1.5 起范围检查覆盖 `addr[7:2]` 全部偏移位。
 
 ### 2.2 监控域（aclk 域）
 
@@ -56,14 +57,14 @@ mbus leaf 协议要点（与 apb2mbus 桥一致）：`ce` 单拍选通；`addr[1
 | 奇偶故障 | out | `reg_par_fault`、`reg_par_fault_n` | mbus_clk 域 ESM 双轨事件（见 §5） |
 | 故障源 | in | `fu_src` | 固定 7 位完整性故障源 `{OTDSAT[6], STAT[5], CMP[4], CNT[3], THRR[2], THRA[1], ENA[0]}`（v1.3 单口 m=0） |
 
-复位 `rstn`：低有效，接叶顶层 `ia_bus_timeo_core` 下发的 `axi_reg_rstn`（`u_axi_reg_rst` 将 `mbus_rstn` 同步到 aclk，3 级，异步断言/同步释放）；与监控引擎的 `axi_rstn_s`（源裸 `axi_rstn`）分开，专供 regfile aclk 域。
+复位 `rstn`：低有效，接叶顶层 `ia_bus_timeo_core` 下发的 `axi_reg_rstn`（`u_axi_reg_rst` 将 `mbus_rstn` 同步到 aclk，固定 2 级，异步断言/同步释放）；与监控引擎的 `axi_rstn_s`（源裸 `axi_rstn`）分开，专供 regfile aclk 域。
 
 ---
 
 ## 3. 寄存器映射
 
 实例号由 SoC 集成决定（`addr[15:8]` 须等于参数 `IDX`）；偏移单位为字节（`addr[7:0]`），11 个 32 位寄存器（0x00–0x28）+ ID 殿后 0xFC。
-所有访问必须字对齐；非对齐/越界/写只读访问被**静默忽略**（mbus 无错误通道），坏奇偶访问被阻断并锁存 `PERR_CMD`（§3.4）。
+所有访问必须字对齐；非对齐/越界/写只读访问被**静默忽略**（mbus 无错误通道），坏奇偶访问被阻断并锁存 `PERR_CMD`（§3.4）。越界 = 偏移不在 0x00..0x28 / 0xFC 之内，含 0x2C..0xFB 整段（v1.5 修复前 `addr[7:6]` 不参与译码，0x40/0x80/0xC0 起的偏移会镜像到低地址寄存器）。
 
 寄存器地图位置（house standard，与 fusa 全家族一致）：**STA_PAR 倒数第 3（0x24）、CFG_REGST 倒数第 2（0x28）、ID 殿后 0xFC**。CFG_REGST 用 house key `wdata[3:0]=4'b1010`（独立于 SCMCNTRL [7:4] 的本地 key 空间），错 key 写被静默丢弃（本设计无 REG_PROT 锁存类，与其它 keyed 违例同样处理）。
 
@@ -80,7 +81,7 @@ mbus leaf 协议要点（与 apb2mbus 桥一致）：`ce` 单拍选通；`addr[1
 | 0x20 | `SCMIAFUSRC` | **W1C/R** | 0x00000000 | `[6:0]` 完整性故障源（v1.3 固定 7 位），见 §3.3 |
 | 0x24 | `STA_PAR` | **W1C/R** | 0x00000002 | 寄存器奇偶状态（house standard 字段布局）：`[0]` PAR_FAULT / `[1]` PAR_FAULT_N / `[12:2]` PERR（bit = 2+组号），见 §3.4。静息读 0x2 |
 | 0x28 | `CFG_REGST` | **WO** | — | 寄存器奇偶自检控制（house standard）：key[3:0]=1010 + `[4]` REG_SELFTEST + REGSEL[11:8] + `[5]` PAR_SELFTEST，见 §3.5。读恒 0；错 key 写静默丢弃 |
-| 0xFC | `ID` | R | 0x4941_0002 | `"IA"` v1.3（house standard 殿后；单口化 SW 可见地图变更 → 版本号升位）。仅 `addr[7:0]==8'hFC` 精确译码（0x3C/0x7C/0xBC 落在 wsel 15 越界读 0） |
+| 0xFC | `ID` | R | 0x4941_0002 | `"IA"` v1.3（house standard 殿后；单口化 SW 可见地图变更 → 版本号升位）。仅 `addr[7:0]==8'hFC` 精确译码；0x2C..0xFB 整段为保留空洞、读 0（v1.5 前 0x3C/0x7C/0xBC 落在 wsel 15 越界，而 0x40/0x80/0xC0 起的其它高偏移会别名到低地址寄存器） |
 
 ### 3.1 SCMCNTRL 字段（0x10）
 
@@ -176,13 +177,13 @@ mbus 零等待语义下写不再阻塞总线：CFG_BUSY=1 期间到达的有效�
 
 - 裸 `mbus_rstn`（mbus_clk）与裸 `axi_rstn`（axi_clk）**必须系统级同时断言**，否则握手 toggle 状态失配，第一次写可能丢失；正常整块复位仍按 TI 安全外设整块复位处理
 - 复位同步收编在叶顶层 `ia_bus_timeo_core`（规则 26）：`u_axi_rst` 将 `axi_rstn` 同步为 `axi_rstn_s` 供 `ia_bus_timeo_mon`；`u_axi_reg_rst` 将 `mbus_rstn` 同步为 `axi_reg_rstn`，接本 regfile 的 `rstn`。两者均为 3 级、异步断言/同步释放
-- 本 regfile 不再内部例化 `rst_sync`：mbus 域直接使用 `mbus_rstn`，aclk 域使用 `axi_reg_rstn`，两侧复位同源于 `mbus_rstn`。仅断言 `axi_rstn` 复位监控引擎时，aclk 影子/sticky 故障状态不被清除
+- 本 regfile 不再内部例化 `fusa_rst_sync`：mbus 域直接使用 `mbus_rstn`，aclk 域使用 `axi_reg_rstn`，两侧复位同源于 `mbus_rstn`。仅断言 `axi_rstn` 复位监控引擎时，aclk 影子/sticky 故障状态不被清除
 
 ---
 
 ## 5. 寄存器奇偶功能安全监测（FuSa）
 
-每个寄存器在自己所在的时钟域里是一个独立的 `reg_wrap` 实例（[reg_wrap.sv](../../common_modules/reg_wrap.sv)）：存储 + 偶校验 + `selftest_key` 奇偶注入 + 自身故障 sticky（`flt` / `flt_w1c`）。独立双轨事件上报 ESM（`reg_par_fault` / `reg_par_fault_n`，mbus_clk 域电平），与总线超时（err_event）和监控核完整性（fu_fault）分开——寄存器损坏是独立的失效模式。
+每个寄存器在自己所在的时钟域里是一个独立的 `reg_wrap` 实例（[reg_wrap.sv](../../common_modules/rtl/reg_wrap.sv)）：存储 + 偶校验 + `selftest_key` 奇偶注入 + 自身故障 sticky（`flt` / `flt_w1c`）。独立双轨事件上报 ESM（`reg_par_fault` / `reg_par_fault_n`，mbus_clk 域电平），与总线超时（err_event）和监控核完整性（fu_fault）分开——寄存器损坏是独立的失效模式。
 
 `reg_wrap` 端口结构：`wdata`/`wr`/`rdata`（纯 RW 存储，W1C/set 语义由父级编码在 wdata 上）、`selftest_key`（本域内注入）、`flt`（sticky 电平输出 → 聚合/ESM）、`flt_w1c`（W1C 清除，CPU 优先）。**检查与存储同域同体**——不再有外部故障源端口，跨域只同步 `flt` 结果。
 
@@ -366,4 +367,4 @@ Elaboration 检查（编译期 `$error`）：`IDX > 255`、`OTD_W*2 > 32`、`FU_
 - 各 core 自带的 ESM 双轨输出仍直出可用（独立冗余通道，集成可选）
 - core 的 `reg_par_fault` 不并入 STA_ERR/STA_FAULT（与超时 fault 不同失效模式，独立查询通道），只走 STA_PARCORE 聚合
 - 聚合器 sticky 无功能使能门控（观测恒使能，fail-visible）；sticky 位在 reg_wrap 内已双副本自愈，无内部计数器，不需 Q/Q_n 副本（同 10.dup_ctrl 论证）
-- 复位：聚合器为单 mbus 域，直接使用异步低有效 `mbus_rstn`；各 core 的 mbus 域与之同源同释。core 内部按 §4.3 由双 `rst_sync` 分离 mon/regfile axi 域复位，整块复位时仍须同时断言裸 `axi_rstn`
+- 复位：聚合器为单 mbus 域，直接使用异步低有效 `mbus_rstn`；各 core 的 mbus 域与之同源同释。core 内部按 §4.3 由双 `fusa_rst_sync` 分离 mon/regfile axi 域复位，整块复位时仍须同时断言裸 `axi_rstn`

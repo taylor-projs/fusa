@@ -7,6 +7,25 @@
 > 已修: INCR 非首拍 = `align(起始,2^size)+b·2^size`, FIXED 每拍同址; WRAP 起始非对齐时容错 (按 size 下对齐, 防前级 NIC
 > upsizer 透传非对齐 WRAP 起始丢 lane)。性能 (延迟 3/2 拍、读写稳态 1 行/拍、RMW 2 拍等) 已由周期精确的
 > `sim/tb_axi2sram_perf.sv` 测量并设基线守卫, 见 [perf_report.md](perf_report.md)。
+> **v4.5 运行时 ECC/BYPASS 全软件化 (用户钦定)**: 上电默认 bypass, 且**硬件
+> 永不自动扫片** —— ECC 使能 / 扫片 / 模式切换全部由 SW 在 TCM/BROM 中执行
+> (FuSa: 写 0x1AF → poll STA_INIT DONE → 使用; 非 FuSa: 零配置直接使用; 切换时
+> SW 保证 SRAM 无其它主机访问)。`oc_sram_rdy_o` 重定义为 "SRAM 可访问"
+> 电平 (扫片/冻结期间 0), **不再作 RV 复位释放门控**。主 TB 4182 checks、
+> proto 5 配置、perf 全部 PASS。
+> **v4.6 评审修复 (2026-12-03)**: ① CFG_INJ image 保存范围 [18:0]→[19:0]
+> (v4.1 pos 加宽到 9bit 时 image 侧漏改: pos≥256 读回丢 pos[8], 纠正写回
+> 还会把 pos[8] 清掉); ② mbus 范围检查覆盖 `addr[7:2]` (此前 0x80..0xBC
+> 别名到 0x00..0x3C, §7)。两项均补 TB 交叉检查 + 变异检查。
+> ③ **综合可移植性 (2026-12-04)**: `mcu_sram_wrapper` 的 `inj_mask` 把"2 的幂
+> 位置 → 汉明位序号"由 `$clog2(pos)` 改为常量边界 for + 常量下标 —— `pos` 是
+> 运行期变量, SoC 物理综合报 "non constant math functions is not supported for
+> synthesis" (v4.1 引入; 仿真工具接受该写法, 故回归从未暴露, 本地流程也无综合
+> 环节); `enc_h` 同步去掉对函数调用的尺寸转换 / 对 `int` 的位选。TB 新增 T25b2
+> (9 个 2 的幂位置逐一注错, §10)。主 TB 4324 checks、proto 5 配置、perf 全部
+> PASS (工作区真实公共单元)。2026-12-01 评审其余五项 (毒读拍数 /
+> 跨行独占 / WSTRB=0 独占写 / FSM 多热 / 参数化) 未改, 待定。
+>
 > **v4.2 AR/AW 仲裁改严格轮询 (RR)**: 性能诊断发现原 `rac` "读偏好仅在 AR 空闲才让出" 会使持续有效的读流
 > 饿死写 (混合负载下读 562 拍跑完写才开始, 写等待无上界); 现两侧同拍有效时每授权一次即翻转偏好, 总吞吐不变
 > (宏口仍 99.8% 忙), 8 笔写在读流持续下 41 拍完成 (改前 809), 代价是饱和时读延迟 12.3→16.8 拍; perf TB PF11
@@ -60,6 +79,26 @@
 > (`tgl_struct_excl.el` + `fsm_struct_excl.el`) 同挂下 **TOGGLE 100.00 /
 > FSM 100.00** (与 11-13 基线一致; 只挂 tgl 时 FSM 显示 raw 36.67 属
 > 漏挂 fsm el 的假象); LINE 91.72 / BRANCH 86.64 为文档化遗留项。
+> **覆盖率现状 (2026-12-04, RTL v4.6 含综合可移植性修复, 工作区真实公共单元
+> 复测)**: 主 TB 4324
+> checks / proto 5 配置 (117751 / 95058 / 79502 / 103900 / 219913) / perf 45036
+> 全 PASS; 主 TB 原始 SCORE 83.62 / LINE 96.83 / COND 93.84 / TOGGLE 92.14 /
+> FSM 43.33 / BRANCH 91.96 (模块定义域 84.67 / 97.65 / 92.84 / 94.93 / 43.33 /
+> 94.58; 12-03 数字为 83.70 / 96.82 / 94.02 / 92.14 / 43.33 / 92.19, 差异来自
+> wrapper 写法变化 + T25b2)。**双 el 排除文件在 v4.2~v4.6 改动后已失效, 待重生成**:
+> `fsm_struct_excl.el` 的 `axi2sram_ctrl_core` 校验和不匹配 (FSM 排除未应用);
+> `tgl_struct_excl.el` 有 9 条对象已被覆盖的旧项 + `reg_wrap W=4,RESET=15`
+> 变体已不存在 (v4.4 起 BYPASS 影子为 4bit 码字, RESET=0000), 挂旧 el 时
+> TOGGLE 99.99。`sim/gen_axi_excl.py` 试跑报 24 组未归类, 性质三种:
+> (a) CFG_INJ `[31:20]` 恒 0 保留位 —— ⑥ 修复后 image 存 `[19:0]`, 家族规则
+> 须由 `[31:19]` 改 `[31:20]` (纯规则更新);
+> (b) `byp_dec_m.fix` / `byp_dec_s.fix` 从未翻转 —— **ECC 使能码字 (v4.4 新增)
+> 没有单比特纠正的注错用例, 是验证缺口而非结构常量** (EN / INJ 码字有
+> T25d, 该码字没有);
+> (c) `st_lat[31:18]` / `lat_s2[31:18]` / `lat_st_s1[31:18]` / `sync_dff W=32
+> d/q[31:18]` —— STA_LAT 快照 bit18 旧 TB 会翻转、现在不翻 (旧 el 的排除
+> 范围是 `[31:17]`), 需查清是哪条高地址行 (≥0x80) 的事件激励没了。
+> 三项处理完后重生成双 el, 才能恢复"排除后 TOGGLE / FSM 100"。
 > **2026-11-21 宏接口极性对齐 (用户钦定): `m_cen` 低有效** (CEB/宏 csn
 > 极性) —— core 端口驱动加反相 (`~(访问&未冻结)`, 冻结=1 宏口关),
 > `mcu_sram_wrapper` 输入改 `csn` 低有效 (原 `!ma_cen` 适配退役, 宏
@@ -78,9 +117,9 @@
 | 出口 | 标准 SRAM 口 (256bit 数据行 + bw, 单口同步) —— 经 **mcu_sram_wrapper** 封装 (ECC 编/译码 + 274bit 码字行宏, §2/§3.1) |
 | OSD | **5 笔在途** (v3.6b: fifo 4 = ghost 1+mem 3, + 引擎影子 1; 接受门 = fifo ff, 队列深度参数 OSTD=4) |
 | FuSa | ECC + 寄存器加固 + ESM 双轨 (参考 TI R 系列 SRAM 方法) |
-| 双用途 | **运行时 BYPASS** (CFG_CTRL[1], keyed): FuSa 工业用 ECC+RMW /
-  消费用全旁路直写; 模式**初始化前一次配置**、运行期不切换 (§4.1),
-  无编译期参数分叉 |
+| 双用途 | **运行时 BYPASS** (CFG_CTRL[3:0] 4bit 码字, keyed): FuSa 工业用
+  ECC+RMW / 消费用全旁路直写; 模式**可运行时切换**, 由 SW 按契约配置并
+  触发扫片 (§4.1, v4.5), 无编译期参数分叉 |
 
 ### 1.2 四个主设备的访问形态与 partial write 可能性 (用户问题 1)
 
@@ -100,7 +139,7 @@
 | TI R 系列方法 | 本设计对应 |
 | --- | --- |
 | 全片 SRAM SECDED ECC (TI 为 39,32 粒度) | 每行 2×(137,128) 扩展汉明 (面积: 18b/行 vs 56b/行; 访问以 32B 行为主, 码字粒度与访问粒度解耦, §3.1), 与 reg_wrap_secded 同一套数学 |
-| 复位后硬件自动 ECC 初始化 (未初始化区读出 = 伪 UERR) | **初始化引擎**: 复位释放后自动扫全片写合法零码字; STA_INIT 可见; keyed SW 重扫 |
+| 复位后硬件自动 ECC 初始化 (未初始化区读出 = 伪 UERR) | **初始化引擎**: 本设计改为 **SW 触发** (v4.5: 上电不自动扫, bypass 默认零配置可用; FuSa 由 SW 写 0x1AF 扫零码字); STA_INIT[1] DONE / `oc_sram_rdy_o` 可见 |
 | ESM 错误分级 (可纠中断 / 不可纠 NMI) | esm_err (监控职责错误, 含 DERR_ORG 有机位) / esm_fault (监视器自身故障) 双轨进 ESM (规则 13+25; 严重级由 ESM 通道映射 G1/G2 承载, DERR_ORG 通道集成侧映射 fatal) |
 | ECC 注错自检 (test mode) | CFG_INJ1/2 走真实写通路注错 (keyed + 4bit 码双保险) |
 | 可纠错误计数/地址记录 | CNT_CERR/CNT_DERR (Q/Q_n) + STA_LAT 快照 (syn/word/line) |
@@ -116,11 +155,11 @@ CDC 全部收编在 regfile 内 (规则 23, 与 audio_sram v2 逐条同构):
 ia 握手命令跨域 / 状态回程 sync_dff+reg_wrap / 在途奇偶双件
 (PERR6 命令 + PERR7 写锁存 lane) / 忙丢显性化 (STA_CDC) / 影子双门。
 
-**复位** (规则 26): 同步器收编在 top, 双 `rst_sync` 分路; `mbus_rstn`
+**复位** (规则 26): 同步器收编在 top, 双 `fusa_rst_sync` 分路; `mbus_rstn`
 在 mbus 域裸用。`axi_rstn` 经 `u_axi_rst` 同步到 `axi_clk`, 输出
 `axi_rstn_s` 喂 core/`mcu_sram_wrapper` 引擎; `mbus_rstn` 另经
 `u_axi_reg_rst` 同步到 `axi_clk`, 输出 `axi_reg_rstn` 喂 regfile axi 域,
-regfile 内不再例化 `rst_sync`。`axi_rstn` 单独复位时 regfile sticky/影子
+regfile 内不再例化 `fusa_rst_sync`。`axi_rstn` 单独复位时 regfile sticky/影子
 保留 (故障不丢); `scan_mode` 拉到 top (两路 DFT 旁路)。
 
 ![regfile 双域 CDC 结构](axi2sram_ctrl_regfile_cdc.svg)
@@ -369,55 +408,89 @@ rskip/bskip 内是已验证干净词照常排干; 只复位解 (SW 在 NMI 语�
 仿真 force 证 (T23a/b/c), 硅上按破坏性验收测试处置 (safety
 manual 件)。TB 侧 T23d 证: 自检后功能访问照跑 + fault 面静默。
 
-## 4. 初始化引擎 (TI 式 ECC 初始化)
+## 4. 初始化引擎 (TI 式 ECC 初始化; v4.5: 只由软件触发)
 
-- **复位释放后自动扫全片** (0..2^LAW-1 行写零码字, 1 行/拍),
-  期间 init_busy=1, awready/arready 拉低 (NIC 缓冲, 无死锁);
-- 完成后 init_done 粘滞 1 (复位清), 行为宏上电为随机内容的场景
-  由本引擎净化 (audio_sram 依赖"音频缓冲整块刷新"的契约在此不成立
-  —— CPU data 区没有整块重写保证);
-- **keyed SW 重扫**: CFG_CTRL[7:4]=1010 + [0]=1 → 重新扫全片
-  (数据全部清零, SW 诊断动作用); 注错使能期间的重扫同样受注错
-  影响 (覆盖全链路, SW 保证注入期与初始化期不同时)。
+- **上电不自动扫片 (v4.5 用户钦定)**: 硬件从不自动初始化阵列 —— 复位释放后
+  awready/arready 立即放开, 消费类 SKU 零配置直接使用; 阵列上电内容按场景
+  由 SW 决定 (非 FuSa 不关心; FuSa 走下面的 SW 扫片流程净化);
+- **SW 扫片 = CFG_CTRL 写 `{key=1010, INIT_REQ[8]=1, 合法码字[3:0]}`**
+  (一次写入, 见 §4.1): 接受拍起 init_busy=1, 队列排空后从 0 扫到
+  2^LAW-1 行 (写零 / 零码字, 1 行/拍), 期间 awready/arready 拉低 (NIC
+  缓冲停等, 无死锁); 末行写入次拍 INIT_BUSY 自清、INIT_DONE 置 1;
+- **STA_INIT (0x2C) = 扫片完成面**: [0] INIT_BUSY = 扫片中; [1] INIT_DONE
+  粘滞 = **最近一次 SW 扫片已完成** (下一次 INIT_REQ 接受拍清 0, 扫完再置 1,
+  复位 0)。注意与"上电初始化完成"无关 —— 上电不扫片, 上电后 DONE 亦为 0,
+  SW 以"写过一次 0x1AF 且 DONE=1"判定 FuSa 初始化完成;
+- **顶层端口 `oc_sram_rdy_o` (v4.5 重定义, axi_clk 域, 电平)**:
+  **SRAM 可访问指示** = `!(扫片挂起 || 扫片中 || 数据面冻结)`, core 寄存
+  输出无毛刺。复位释放后下一拍即为 1 (无上电扫片); SW 扫片全程 0
+  (INIT_REQ 接受起至末行写次拍), 扫完回 1; dp_fault 冻结期间持 0。
+  **v4.5 起不得再用作 RV 复位释放门控** (v4.2 的
+  `rv_rstn_pre = sys_rstn & oc_sram_rdy_o` 用法作废): 扫片现在由 RV
+  自己的软件触发, 门控会在 SW 扫片时把 RV 复位掉 (自锁)。RV 复位释放只
+  跟随系统复位; 本信号供**其它总线主机** (DMA/NIC/另一核) 作访问放行
+  条件, 或作调试/状态观测。
+  TB 在线监视器: 上电后 (T1/T23) 30 拍内恒 1 且零扫片; SW 扫片期间 0、
+  末行写次拍回 1 (fusa_mode/ini_wait 定点断言), 且回 1 时
+  `init_done_st==1`;
+- **扫片是破坏性的** (整片清零); 注错使能期间的重扫同样受注错影响
+  (覆盖全链路, SW 保证注入期与初始化期不同时)。
 
-### 4.1 运行时 BYPASS 模式位 (寄存器实现, 初始化前一次配置)
+### 4.1 运行时 ECC/BYPASS 模式 (4bit 码字 + 软件全流程, v4.5)
 
-**动机**: 同一颗 IP 集成后可能用于 FuSa 工业 (ECC+RMW 全开) 也可能
-用于消费产品 (性能优先) —— SKU 用途不由 RTL 参数决定, 由 SW **在初始
-化之前配置一次**, 运行期不切换使用场景。
+**动机**: 同一颗 IP 集成后可能用于 FuSa 工业 (ECC+RMW 全开) 也可能用于
+消费产品 (性能优先) —— 用途不由 RTL 参数决定, 由 SW 运行时配置, 且**状态
+可以切换** (产品变体 / 现场重配置)。硬件只做两件事: 码字即时生效、
+INIT_REQ 扫片。**何时扫、扫不扫、数据怎么保, 全部是软件契约**。
 
-- **控制位**: CFG_CTRL[1] BYPASS, 随 [7:4]=1010 key 写入 (keyless 写整
-  寄存器拒收); 双域实现 = mbus image + axi 影子 (u_c_byp reg_wrap, 同
-  一命令两域同施, PERR8 组); **复位 0 = FuSa 默认** (fail-visible);
-  读回 {30'h0, BYPASS, 1'b0};
-- **模式语义**: 引擎数据面以扫片时捕获的 `byp_swp` 为权威 (byp_swp
-  = 阵列格式状态, 不是动态切换开关):
+- **控制字段**: CFG_CTRL[3:0] = 4bit ECC 使能码字 (d=4): `0000` = ECC 关
+  = bypass (**复位默认**), `1111` = ECC 开 (FuSa); 随 [7:4]=1010 key 写入,
+  只接受这两个合法码 (非法码整写拒绝, 连 INIT_REQ 一起丢弃); 单 bit 错
+  最近邻纠正并写回, **平局 (2 个 1) 按规则 11 向"保护使能"侧解码 = ECC 开
+  (fail-visible)**; mbus image (u_w_ctrl, PERR8) 与 axi 影子 (u_c_byp)
+  同一命令两域同施、各自 SEC 纠正;
+- **INIT_REQ = [8]** (1 拍脉冲, WO): 与码字同一次写入 (FuSa 使能+扫片:
+  写 `0x1AF`; 纯切 bypass 不扫: 写 `0x00A0`; bypass+扫零: 写 `0x01A0`);
+- **写回读**: [3:0] = 生效码字 (SEC 纠正后, 0000/1111), 其余位读 0
+  (v4.4 的 [9] MODE_PENDING 退役);
+- **模式即时生效 (v4.5)**: 数据面 `byp_swp` 逐拍跟随配置码 (`bypass`),
+  不经扫片握手 —— 写 `0x00A0` 后下一笔访问即按 bypass 格式处理; 写
+  `0x1AF` 后先扫片、扫完即按 ECC 格式处理;
+- **软件契约 (v4.5 用户钦定, 硬件不代劳)**:
+  1. **非 FuSa 上电**: 默认 bypass, 零配置直接使用 SRAM;
+  2. **FuSa 上电**: RV 从非 SRAM 区 (TCM/BROM) 跑初始化程序 → 写 `0x1AF`
+     (ECC 开 + INIT_REQ) → poll STA_INIT[0]==0 且 [1]==1 (扫片完成) →
+     使用 SRAM; 写入 + 读回确认 (CFG_CTRL==0x0F, STA_INIT DONE=1) 列入
+     safety manual 启动序列;
+  3. **FuSa → 非 FuSa**: 先跳非 SRAM 区执行 → 写 `0x00A0` (bypass, 不扫)
+     → 直接使用 (旧 ECC 场不再被译码, 数据保留; 需要干净数据则写
+     `0x01A0` 扫零);
+  4. **非 FuSa → FuSa**: 先跳非 SRAM 区 → 写 `0x1AF` → poll DONE →
+     使用 (扫零重建 ECC, 旧数据清空);
+  5. **切换通用约束**: 切换 / 扫片窗口内**软件须保证无其它总线主机访问
+     本 SRAM**。硬件不做访问隔离 —— 扫片只暂停 New AXI 接受, 已在队列中
+     的命令按序完成; 排他性是明确的软件责任 (safety manual 条目),
+     `oc_sram_rdy_o` 可作软件/其它主机的观测辅助;
+- **模式语义**: 引擎数据面以 `byp_swp` (即时跟随) 为权威:
   - FuSa (byp_swp=0): 全 ECC 编解码 + RMW 部分写 + 事件上报 (§3);
   - bypass (byp_swp=1): 读裸数据直通 + 部分写 bw 直写 1 拍 (无宏读)
     + 事件全静默 + 注错天然无效; 协议面不变 (OSD/独占/INIT);
-- **生效流程 (开机配置, 硬件自动承接)**: SW bring-up 写 BYPASS → core
-  检测 `init_req || (bypass != byp_swp)` 自动全片重扫: 队列排空后起扫,
-  **起扫拍捕获新模式** (`byp_swp ← bypass`), busy 门控 awready/arready,
-  SW poll STA_INIT[0] 后再放流量;
-  - 复位自动首扫 (FuSa) 进行中写入: 首扫 (32K 行 ≈ 0.33ms@100MHz)
-    大概率还没扫完 SW 已在写 —— 末行重臂捕获, 新模式新一轮起扫,
-    SW 无需关心首扫状态;
-  - 0→1 (配 bypass): 扫片写裸零 (we_ecc=0, 旧 ECC 场作废);
-  - 1→0 (配回 FuSa): 扫片写零码字 (we_ecc=1) —— bypass 期间未维护的
+- **扫片写入格式 = 起扫拍捕获的 byp_swp**:
+  - 1→0 (切回 FuSa): 扫片写零码字 (we_ecc=1) —— bypass 期间未维护的
     ECC 被整体重建, **不存在裸数据被当码字译码的窗口**;
-- **运行期误翻守卫 (fail-visible, 非支持场景)**: 运行中写 BYPASS
-  (契约之外的误操作/扰动) → 同样触发破坏性全片重扫 (阵列清零 + busy
-  显性), **寄存器读回与数据面行为永不静默分叉** —— 不存在"读回已翻
-  而数据面仍旧模式"的静默状态; 代价是误翻即清片, 故配置只应在初始
-  化前一次完成 (部署契约入 safety case);
-- **性能账 (SKU 间对比)**: 消费 SKU 全程 bypass: 部分写 1 拍直写 vs
-  FuSa RMW 2 拍 (宏读+译码合并+编码写) —— 窄拍占比高的负载 (M85 字节
-  store / USB2 包尾 / GMAC 帧尾) 直接受益; 整行拍两者同为 1 拍, bypass
-  免编码组合路径; NIC 常态 32B 对齐整行流量两模式开销相当;
-- **安全论证**: bypass 模式 = **无数据保护** (消费预期, ECC 场内容
-  任意); 部署契约 = 模式初始化前一次确定、运行期不动; 硬件三重保证
-  配置可审计: 模式位 keyed 写保护 + 复位默认 FuSa + 任何翻转必经
-  可见的破坏性重扫 (STA_INIT busy/done 轨迹 + bypass 读回位)。
+  - 0→1 (切 bypass) + INIT_REQ: 扫片写裸零 (we_ecc=0, 旧 ECC 场作废);
+  - 扫片期间 AXI 接受暂停 (停等, 非错); 破坏性 (整片清零);
+- **性能账 (SKU 间对比)**: bypass SKU: 部分写 1 拍直写 vs FuSa RMW
+  2 拍 (宏读+译码合并+编码写) —— 窄拍占比高的负载 (M85 字节 store /
+  USB2 包尾 / GMAC 帧尾) 直接受益; 整行拍两者同为 1 拍, bypass 免编码
+  组合路径; NIC 常态 32B 对齐整行流量两模式开销相当;
+- **安全论证**: bypass 模式 = **无数据保护** (消费预期, ECC 场内容任意)。
+  FuSa SKU 的 ECC 使能依赖 SW bring-up 写码字 1111 + INIT_REQ 扫片, 该
+  序列与读回确认必须列入 safety manual; 漏写 = 全程无 ECC 且事件面静默
+  (系统性失效), 由启动自检读回兜底。码字 + key + SEC 纠正保证模式位抗
+  单点 SEU; 平局向 ECC 开解码使扰动方向可见 (读回/事件面变化)。模式
+  切换窗口的访问排他性由软件保证 (契约 5), 硬件侧以 init_busy 停等 +
+  `oc_sram_rdy_o` 观测面辅助。
 
 ## 5. 独占访问监视器 (M85 LDREX/STREX, NA300D LR/SC)
 
@@ -490,11 +563,17 @@ manual 件)。TB 侧 T23d 证: 自检后功能访问照跑 + fault 面静默。
 
 ## 7. 寄存器地图 (mbus, addr[15:8]=IDX, [7:0] 偏移)
 
+**偏移译码 (v4.6)**: 合法偏移 = 0x00..0x3C + 0xFC (ID); **0x40..0xFB 为保留
+空洞 —— 读 0 / 写忽略, 不发起 CDC 命令**。范围检查 `addr[7:2] <= 0x0F`
+覆盖全部偏移位 (**v4.6 修**: 此前只比 `wsel = addr[6:2]`, `addr[7]` 不受检
+→ 0x80..0xBC 别名到 0x00..0x3C; 地址线 `addr[7]` 单点翻转可把本应落空洞的
+访问变成对真实寄存器的写, 如关监控使能 / 布防注错 / 切 ECC 模式)。
+
 | 偏移 | 名称 | 类型 | 位域 |
 | --- | --- | --- | --- |
 | 0x00 | CFG_EN | RW | [3:0] 监控使能 4bit 码 (复位 1111 非法默认开) |
-| 0x04 | CFG_INJ1 | RW | [7:4] key=1010; [3:0] 注错使能 4bit 码 (复位 0000); [10:9] 码字选择 0..1; [8] 保留 0; [18:11] 汉明位置 1..136, 137=p |
-| 0x08 | CFG_INJ2 | RW | 同构第二通道 (同码字两位 = 双比特) |
+| 0x04 | CFG_INJ1 | RW | [7:4] key=1010; [3:0] 注错使能 4bit 码 (复位 0000); [19:11] 注错位置 1..266 (9bit, 266=p); [10:8] 保留 0。读回 [19:0] = 上次合法写入值 (key 原值, 码字段经 SEC 纠正), [31:20] 读 0 (**v4.6 修**: image 保存范围 [18:0]→[19:0], 此前 pos≥256 读回丢 pos[8]) |
+| 0x08 | CFG_INJ2 | RW | 同构第二通道 (同码字两位 = 双比特注入) |
 | 0x0C | STA_ERR | RW1C | [0] CERR [1] DERR [2] DERR_ORG 有机不可纠 (注错期间屏蔽; 2026-11-13 自 STA_FAULT[0] 迁入) [3] 保留 0 [4] DP_FSM [5] DP_CMDQ [6] DP_WSKIP (v3.9) [7] DP_RSKIP [8] DP_BSKIP (v4.0) |
 | 0x10 | STA_FAULT | RW1C/R | 监视器自身故障源查询面 (2026-11-13 三轨统一): [0] CNT_DUP 计数器 Q/Q_n 失配 (W1C, 自 STA_ERR[2] 迁入) / [1] DP_FSM 数据面防护冻结 (v3.9, W1C) / [2] CMD_PAR [3] WLT_PAR [4] WR_DROP (RO 镜像, 清在 STA_PAR[8]/[9]/STA_CDC[1]) / [31] FLT_TEST (RW1C, CFG_REGST[7] keyed 自测位) |
 | 0x14 | STA_PAR | RW1C/R | [0] PAR_FAULT (**寄存器面**各组 flt 或 + 自测锁存; 在途事件不在此电平) [1] 反轨 [11:2] PERR9..0 |
@@ -504,7 +583,7 @@ manual 件)。TB 侧 T23d 证: 自检后功能访问照跑 + fault 面静默。
 | 0x24 | CNT_DERR | RW | [15:0] 不可纠事件计数 |
 | 0x28 | STA_CDC | RW1C/R | [0] CFG_BUSY (RO) [1] WR_DROPPED (W1C) |
 | 0x2C | STA_INIT | RO | [0] INIT_BUSY [1] INIT_DONE |
-| 0x30 | CFG_CTRL | RW(key) | [7:4] key=1010; [1] **BYPASS** 模式位 (粘滞, 读回); [0] INIT_REQ 重扫脉冲 (WO 读 0) |
+| 0x30 | CFG_CTRL | RW(key) | [7:4] key=1010; [3:0] **ECC 使能码字** (0000=ECC 关/bypass **复位默认**, 1111=ECC 开; SEC 单 bit 纠正写回, 平局→ECC 开); [8] INIT_REQ 扫片请求脉冲 (WO 读 0, 与码字同写生效; v4.5 唯一扫片触发源); 其余位读 0; 复位读 0x0 |
 | 0x34 | STA_EXC | RO | [0] EXCL_SET 独占监视器有效 |
 | 0xFC | ID | RO | 32'h5AFE_A001 → **5AFE_A201** \| IDX |
 
@@ -529,13 +608,15 @@ PERR 组号 (STA_PAR bit = 2+组号): 0 EN / 1 INJ1 / 2 INJ2 / 3 STA_ERR /
    fault=FLT_SELFTEST [7], par=REG/PAR_SELFTEST);
 6. 数据面 2×(137,128) SECDED (mcu_sram_wrapper 封装) + RMW 洗刷 +
    DERR 事件读拍上报 (部分覆写重编码洗净, §3.2);
-7. 初始化引擎 (TI 式上电 ECC 净化) + keyed 重扫;
+7. 初始化引擎 (TI 式, **仅 SW INIT_REQ 触发**, 上电不自动扫) + keyed 重扫;
 8. 独占监视器 (协议正确性亦是安全性: 同步原语挂死 = 失效);
 9. 有机位注错屏蔽 (DERR_ORG/DP_FSM 门 !inj_active/!dp_test, 测试
    窗口语义, 同 audio_sram);
-10. 运行时 BYPASS (§4.1): 复位默认 FuSa + keyed 模式位 + 初始化前一
-    次配置 (重扫生效, 格式不混存) + 运行期误翻必经破坏性重扫显性可见
-    + 模式可读回可审计 —— 消费分叉不削弱 FuSa 默认态;
+10. 运行时 ECC/BYPASS (§4.1, v4.5): **4bit 码字** (0000=ECC 关/bypass
+    复位默认, 1111=ECC 开) + keyed 写 + SEC 纠正写回 + 平局→ECC 开;
+    **硬件永不自动扫片** (上电零扫片, 码字即时生效), 扫片只由 SW
+    INIT_REQ 触发, 完成后 STA_INIT[1] DONE; 切换窗口排他性为软件
+    契约; FuSa SKU 的使能/扫片/读回确认列入 safety manual 启动序列;
 11. **数据面防护 (v3.9, §3.8)**: FSM one-hot 合法性 + cmdq/wskip
     存储奇偶, 检出粘滞冻结 fail-safe + STA_ERR[6:4]/STA_FAULT[1]/
     esm_fault + keyed DP_SELFTEST **非侵入**自检 (事件面照亮,
@@ -603,8 +684,9 @@ rd_addr_q 同级论证)。**
 
 ## 10. 验证 (tb_axi2sram_ctrl, 双时钟 #21/#13 非整数比)
 
-T0 复位极性 + rst_sync scan 旁路 / T1 复位默认值 + ID 5AFE_A201 +
-初始化引擎 (busy→done, 零码字, busy 期间 awready=0) / T2 整行读写 /
+T0 复位极性 + fusa_rst_sync scan 旁路 / T1 复位默认值 + ID 5AFE_A201 +
+**上电零扫片** (复位释放 30 拍内无末行写, `oc_sram_rdy_o`=1,
+STA_INIT=0, CFG_CTRL=0x0, bypass 影子=1; bypass 整行/部分写直接可用) / T2 整行读写 /
 T3 partial write (字节/半字/字, 未写字节保留) / T4 burst INCR 整行 +
 窄传输 lane / T5 WRAP / T6 独占访问 (pass/fail/清除语义) / T7 单比特
 注入 (CERR+纠正交付+快照+RMW 洗刷) / T8 双比特注入 (DERR+屏蔽+
@@ -613,12 +695,15 @@ RMW 重编码洗净 — 坏行写后重读不检出, CNT_DERR=3 = 2 次读
 + 1 次 RMW 读) / T9 SEU 背门 / T10 (PROT 防御, v3.6 退役删除) /
 T11 REGST 逐组自检 / T12 PAR_SELFTEST / T13 CDC 忙丢 (WR_DROPPED →
 esm_fault 轨 + W1C 清) / T14 计数器 SW
-写 + Q/Q_n / T15 keyed 重扫 + 收尾 / **T16 BYPASS 配置流程 + 误翻守
-卫**: 配 bypass (busy poll + 读回 [1]) → 裸零读 → 整行/部分写**宏访问
-计数断言** (部分写 = 读 0 次/写 1 次, 无 RMW) + 合并语义 + 窄 size 写 →
-INJ arm 后事件面静默 (STA_ERR/STA_FAULT/CNT_CERR 全 0, 注错天然无效)
-→ 误翻回 FuSa (守卫触发重扫, busy poll + 读回 [1]=0) → RMW 恢复
-(读 1/写 1) + CERR 事件回归。
+写 + Q/Q_n / T15 keyed 重扫 (`0x1AF`: busy 门控 → done, 零码字写全片,
+busy 期间 awready=0) / **T16 v4.5 模式切换全软件流程**: FuSa 建数据 →
+写 `0x00A0` (切 bypass, **不扫**) → 读回数据保留 + 部分写宏访问计数
+断言 (读 0 次/写 1 次, 无 RMW) + 合并语义 + 窄 size 写 → INJ arm 后
+事件面静默 (注错天然无效) → 非法码 `0x00A3`/`0x01A5` 整写拒绝且不扫 →
+`0x00AF` (ECC 开但无 INIT_REQ) 不扫、DONE 保持 → `0x1AF` 扫片
+(busy 门控 + done + 读回 0xF) → RMW 恢复 (读 1/写 1) + CERR 事件回归。
+另: **t23_reset** 复位期 rdy=0 / 释放后 rdy=1 且零扫片 / STA_INIT=0 /
+CFG_CTRL=0 / fusa_mode (0x00AF → 0x1AF → ini_wait) 互补流程。
 全程 rpar 契约 + 三对双轨在线监视。
 
 **T17 AXI4 协议扫面 (294→1295 checks 扩容; v3.6 删 (f)(g) PROT 两节)**:
@@ -692,6 +777,20 @@ release**)。每子场景间 t23_reset 重扫 (refmem 同步清零)。
 **T24f2 FLT_SELFTEST keyed 源级注入 (2026-11-13 三轨统一)**:
 `CFG_REGST=0x8A` (key|FLT_SELFTEST) → STA_FAULT[31] + esm_fault 轨
 (STA_PAR 不含测试位), 无 key (0x80) 忽略, W1C bit31 清。
+**T24l CFG_INJ 读回 pos[8] (v4.6)**: pos 260/4 × 关/开读回全值比对 +
+读回 [19:11] 与影子端口 `inj1_pos`/`inj2_pos` 逐位相等 + 数据位 SEU 只检
+不纠 + 码字段纠正写回保 pos[8] (修前 pos≥256 读回成 pos−256, 且纠正写回
+把 pos[8] 清掉)。**T24j2 高半区空洞守卫 (v4.6)**: 0x40..0xF8 逐偏移读 0;
+向 0x80/0x84/0xA4/0xB0 写"若别名就会生效"的合法值 → CFG_EN / CFG_INJ1 /
+CNT_DERR / CFG_CTRL 与影子均不动、不扫片、不发起 CDC 命令。两项均做
+变异检查 (VM 副本回退修复 → T24l 12 处 / T24j2 15 处 FAIL, 恢复后全绿)。
+**T25b2 2 的幂注错位置全覆盖 (2026-12-04)**: `inj_mask` 的 2 幂分支由
+`$clog2(pos)` 改常量循环后补激励 —— 位置 1,2,4,…,256 (汉明位 h[0..8]) 逐一
+"写通路注错 + 读出纠正交付", 核对仅 CERR 与 STA_LAT 综合症 = 位置值 (54
+checks; 此前 T25b 只打过位置 256)。变异检查: 循环少一项 → pos 256 两处
+FAIL。配套的 ECC 单元穷举检查 (独立参考模型: 全部 266 单错 + 35245 双错 +
+逐位置注错掩码) 修复后 109734 项通过; 该 TB 在 VM
+`~/work/review_axi_1201/review_tests/tb_ecc_review.sv`, 尚未入库。
 
 TB 时序契约补充 (T16 排障沉淀): 逐次依赖生效的寄存器写之间必须
 `cmd_wait()` (CDC 在途窗口约 5 个 mbus 周期, 背靠背第二写落忙窗被

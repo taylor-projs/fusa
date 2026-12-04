@@ -9,10 +9,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SIM="$ROOT/sim"
 BASE="${VCS_OUT:-$SIM/obj_fn}"
 cat > /tmp/hp_fn_filelist.f <<EOF
-$ROOT/../common_modules/sync_dff.sv
-$ROOT/../common_modules/sync_2dff.sv
-$ROOT/../common_modules/rst_sync.sv
-$ROOT/../common_modules/reg_wrap.sv
+$ROOT/../common_modules/rtl/sync_dff.sv
+$ROOT/../common_modules/rtl/sync_2dff.sv
+$ROOT/../common_modules/rtl/fusa_rst_sync.sv
+$ROOT/../common_modules/rtl/reg_wrap.sv
 $ROOT/rtl/hang_prot_regfile.sv
 $ROOT/rtl/hang_prot_core.sv
 $ROOT/rtl/hang_prot_wskid.sv
@@ -27,7 +27,7 @@ run_one () {
     [ "$S" = "b" ] && DEF="$DEF +define+DUT_B"
     local OUT="$BASE/$S$TAG"; mkdir -p "$OUT"
     echo "== [fn-$S] compile =="
-    vcs -full64 -sverilog +v2k -timescale=1ns/1ps $DEF -f /tmp/hp_fn_filelist.f \
+    vcs -full64 -sverilog +define+DG_SIM +define+HW_VP +v2k -timescale=1ns/1ps $DEF -f /tmp/hp_fn_filelist.f \
         -top tb_hang_prot_fn -o "$OUT/simv" -Mdir="$OUT/csrc" -l "$OUT/compile.log" > "$OUT/vcs.out" 2>&1 \
         || { echo "ERROR: compile failed, see $OUT/compile.log"; grep -nE "Error" "$OUT/compile.log" | head -30; exit 1; }
     echo "== [fn-$S] simulate =="

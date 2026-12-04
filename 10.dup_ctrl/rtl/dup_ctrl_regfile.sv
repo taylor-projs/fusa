@@ -51,6 +51,9 @@
 //     * ID 32'h5AFE_2002 (v3: 地图/语义改版标识).
 //
 // mbus 地址 ([15:8]=实例号 IDX, [7:0]=偏移, 32bit):
+//   合法偏移 = 0x00..0x20 + 0xFC (ID); 0x24..0xFB 为保留空洞
+//   (读 0 / 写忽略 / 不发起 CDC 命令). 2026-12-03: 范围检查覆盖
+//   addr[7:2], 此前 addr[7:6] 不受检 (0x40/0x80/0xC0 起镜像低地址寄存器).
 //   0x00 CFG_EN     RW   [3:0] 监测使能 (mod 域捕获置位门控), 4bit 编码
 //                          (1111/0000, 非法整写拒; 1bit 错解码纠正写回,
 //                          平局默认开 fail-visible); [31:4] 保留写 0.
@@ -130,7 +133,7 @@
 //
 // 复位: rstn (mbus 域) 裸复位不做同步; mod 域复位 mod_rstn 由设计 top 的
 // u_mod_rst 同步 mbus_rstn 到 mod_clk 后下发 (规则 26, 本模块不再自行例化
-// rst_sync) —— mod 域单独复位时 sticky/影子保留 (故障不丢).
+// fusa_rst_sync) —— mod 域单独复位时 sticky/影子保留 (故障不丢).
 // ERR_SYNC_STAGE = 全部跨域同步链级数 (2|3).
 // ============================================================================
 module dup_ctrl_regfile #(
@@ -221,8 +224,12 @@ module dup_ctrl_regfile #(
    assign inst_ok = (addr[15:8] == IDX[7:0]);
    logic id_sel;
    assign id_sel = (addr[7:0] == 8'hFC);          // ID (殿后)
+   // 2026-12-03 修复: 范围检查覆盖 addr[7:2] 全部偏移位. 修前只比
+   //   wsel (=addr[5:2]) <= 8, addr[7:6] 不受检 -> 0x40/0x80/0xC0 起的偏移
+   //   镜像到 0x00..0x20 (地址线翻转可把落空洞的访问变成对真实寄存器的写).
+   //   0x24..0xFB 现为空洞: 读 0 / 写忽略 / 不发起 CDC 命令.
    logic range_ok;
-   assign range_ok = (wsel <= 4'd8) || id_sel;    // 0x00..0x20 + 0xFC
+   assign range_ok = (addr[7:2] <= 6'h08) || id_sel;    // 0x00..0x20 + 0xFC
    logic ro_reg;
    assign ro_reg = (wsel == 4'd5) || id_sel;      // STA_RAW / ID
    logic addr_ok;
@@ -287,9 +294,8 @@ module dup_ctrl_regfile #(
    logic ack_t_s2;
 
    sync_2dff #(
-      .WIDTH  (1             ),
-      .RST_VAL(1'b0          ),
-      .STAGES (ERR_SYNC_STAGE)
+      .WIDTH (1             ),
+      .STAGES(ERR_SYNC_STAGE)
    ) u_ack_sync (
       .clk (clk        ),
       .rstn(rstn       ),
@@ -433,9 +439,8 @@ module dup_ctrl_regfile #(
    //--------------------------------------------------------------------------
    logic req_t_s2;
    sync_2dff #(
-      .WIDTH  (1             ),
-      .RST_VAL(1'b0          ),
-      .STAGES (ERR_SYNC_STAGE)
+      .WIDTH (1             ),
+      .STAGES(ERR_SYNC_STAGE)
    ) u_req_sync (
       .clk (mod_clk   ),
       .rstn(mod_rstn  ),
@@ -617,9 +622,8 @@ module dup_ctrl_regfile #(
    logic flt_en_s2, flt_ien_s2, flt_fi_s2, flt_est_s2;
 
    sync_2dff #(
-      .WIDTH  (4             ),
-      .RST_VAL(4'b0          ),
-      .STAGES (ERR_SYNC_STAGE)
+      .WIDTH (4             ),
+      .STAGES(ERR_SYNC_STAGE)
    ) u_flt_sync (
       .clk (clk                                           ),
       .rstn(rstn                                          ),
