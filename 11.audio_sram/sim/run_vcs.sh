@@ -8,6 +8,18 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# 编译期门禁 (fusa 根 tools/lint/): 位宽/声明类 lint + 可综合性检查, 见 tools/lint/README.md
+# 每次 vcs 编译后 run_gate <设计关键字> <compile.log>; tools/ 没同步过来时明确报错, 不悄悄跳过
+LINT="$(cd "$(dirname "$0")/../../tools/lint" 2>/dev/null && pwd)" || LINT=""
+run_gate () {
+   [ "${FUSA_LINT:-1}" = "0" ] && return 0
+   if [ ! -f "$LINT/gate.sh" ]; then
+      echo "ERROR: tools/lint/gate.sh 不存在 —— 门禁脚本缺失。把 fusa 根的 tools/ 目录一并同步过来 "
+           "(见 tools/lint/README.md); 临时跳过: FUSA_LINT=0"
+      return 1
+   fi
+   bash "$LINT/gate.sh" "$@"
+}
 RTL="$ROOT/rtl"
 SIM="$ROOT/sim"
 OUT="${VCS_OUT:-$SIM/obj_vcs}"
@@ -60,7 +72,7 @@ rm -rf "$OUT/csrc" "$OUT/simv" "$OUT/simv.daidir" "$OUT/simv.kdb" \
        "$OUT/simv.vdb" "$OUT/urg_report" "$OUT/urg_report_excl"
 
 echo "== vcs compile (line+cond+fsm+tgl+branch) =="
-vcs -full64 -sverilog +define+DG_SIM +define+HW_VP +v2k \
+vcs -full64 -sverilog +define+DG_SIM +define+HW_VP +lint=PCWM,TFIPC,IWU,CAWM-L,WMIA-L +v2k \
     -timescale=1ns/1ps \
     -debug_access+all -kdb -lca \
     $CM -cm_hier "$OUT/cov.cfg" -cm_dir "$OUT/simv.vdb" \
@@ -68,6 +80,9 @@ vcs -full64 -sverilog +define+DG_SIM +define+HW_VP +v2k \
     -f "$OUT/filelist.f" -top $TOP \
     -o "$OUT/simv" -Mdir="$OUT/csrc" \
     -l "$OUT/compile.log"
+
+# ---- 编译期门禁 (tools/lint): 位宽/声明类 lint + 可综合性检查, 失败即停 ----
+run_gate audio_sram "$OUT/compile.log" || exit 1
 
 echo "== simulate (collect coverage) =="
 cd "$OUT"

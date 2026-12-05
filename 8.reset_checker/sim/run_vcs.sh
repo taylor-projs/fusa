@@ -29,7 +29,19 @@ cat > cm_hier.cfg <<EOF
 +tree tb_reset_checker.dut
 EOF
 
-vcs -full64 -sverilog +define+DG_SIM +define+HW_VP -timescale=1ns/1ps \
+# 编译期门禁 (fusa 根 tools/lint/): 位宽/声明类 lint + 可综合性检查, 见 tools/lint/README.md
+# 每次 vcs 编译后 run_gate <设计关键字> <compile.log>; tools/ 没同步过来时明确报错, 不悄悄跳过
+LINT="$(cd ../../tools/lint 2>/dev/null && pwd)" || LINT=""   # 脚本开头已 cd 到 sim/
+run_gate () {
+   [ "${FUSA_LINT:-1}" = "0" ] && return 0
+   if [ ! -f "$LINT/gate.sh" ]; then
+      echo "ERROR: tools/lint/gate.sh 不存在 —— 门禁脚本缺失。把 fusa 根的 tools/ 目录一并同步过来 "
+           "(见 tools/lint/README.md); 临时跳过: FUSA_LINT=0"
+      return 1
+   fi
+   bash "$LINT/gate.sh" "$@"
+}
+vcs -full64 -sverilog +define+DG_SIM +define+HW_VP +lint=PCWM,TFIPC,IWU,CAWM-L,WMIA-L -timescale=1ns/1ps \
     -debug_access+all -kdb -lca \
     +define+DUMP_FSDB \
     $CM -cm_dir simv.vdb -cm_hier cm_hier.cfg \
@@ -41,6 +53,9 @@ vcs -full64 -sverilog +define+DG_SIM +define+HW_VP -timescale=1ns/1ps \
     ../rtl/reset_checker_top.sv \
     tb_reset_checker.sv \
     -o simv -l vcs_compile.log
+
+# ---- 编译期门禁 (tools/lint): 位宽/声明类 lint + 可综合性检查, 失败即停 ----
+run_gate reset_checker vcs_compile.log || exit 1
 
 # Disable ASLR re-exec, which otherwise drops runtime -cm options on this VM.
 setarch "$(uname -m)" -R ./simv $CM -cm_dir simv.vdb \

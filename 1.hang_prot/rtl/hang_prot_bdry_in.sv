@@ -433,7 +433,7 @@ module hang_prot_bdry_in #(
     //   !int_dis (FuSa v3.1): a live rail/parity/counter mismatch HOLDS
     //   quarantine - the dangerous direction of this unit is exiting
     //   while traffic is in flight, so an uncertain state never exits.
-    logic quiesce_exit;
+    // (quiesce_exit is an ANSI output port; duplicate body decl removed 2026-12-04)
     assign quiesce_exit = r.qrel_pend && r.blk_r && !s_rvalid && !s_bvalid
                           && wsk_quiesce_ok && !int_dis;
 

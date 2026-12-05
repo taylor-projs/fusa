@@ -14,10 +14,12 @@
 //   CFG_REGST (key=1010) 提供 REG_SELFTEST / PAR_SELFTEST 注错 (规则 25),
 //   奇偶故障聚合为 reg_par_fault/_n 双轨送 ESM。
 //
-//   复位: apb_rstn 异步断言 / 低有效, 单时钟域直接使用不做同步
-//   (规则 26, 单域设计无独立功能域复位)。
+//   复位: apb_rstn = 设计 top 的 u_apb_rst (fusa_rst_sync) 把 npor 同步到
+//   apb_clk 后下发 (异步断言 / 同步释放); 本模块只吃同步后的复位, 不再自行
+//   例化复位同步单元 (规则 26)。
 //
-// APB3 寄存器地图 (paddr[7:0], 32bit, 零等待 pready=1):
+// APB3 寄存器地图 (paddr[7:0], 32bit, 零等待 pready=1; 范围 = 0x00~0x10 与
+// 0xFC, 其余地址读 0、写忽略 —— 范围检查连 paddr[7:5] 一起看, 见 range_ok):
 //   0x00 L1_ERR_CODE  RO   [ECW-1:0] L1 FCHM 捕获错误码 (cf_wr 拍锁存)
 //   0x04 L2_ERR_CODE  RO   [ECW-1:0] L2 FCHM 捕获错误码
 //   0x08 STA_CAP       RW1C [0] L1_CAP / [1] L2_CAP 捕获粘滞 (置位优先)
@@ -43,7 +45,7 @@ module aon_ctrl_regfile #(
    parameter integer IDX = 0      // 实例号 (ID 低字节)
 )(
    input  logic            apb_clk,      // APB 时钟 (单域)
-   input  logic            apb_rstn,     // 异步低有效
+   input  logic            apb_rstn,     // 复位, 异步低有效 (top 同步释放后下发)
 
    // ---------------- APB3 从端 ----------------
    input  logic [7:0]      apb_paddr,
@@ -78,15 +80,21 @@ module aon_ctrl_regfile #(
    logic        id_sel;
    assign id_sel = (apb_paddr[7:0] == 8'hFC);
 
+   // 范围检查 (2026-12-05): 寄存器只占 0x00~0x10 (字偏移 0..4)。旧译码只取
+   // paddr[4:2], 0x20/0x40/... 起的地址会别名到低地址寄存器 —— 别名写能清
+   // STA_CAP、清奇偶粘滞、带 key 触发自测注错。越界地址: 读 0、写忽略。
+   logic        range_ok;
+   assign range_ok = (apb_paddr[7:2] <= 6'h04) || id_sel;
+
    logic        par_wrc;
-   assign par_wrc = apb_wr && (wsel == 3'd3);
+   assign par_wrc = apb_wr && range_ok && (wsel == 3'd3);
 
    //--------------------------------------------------------------------------
    // 捕获粘滞 STA_CAP 次态 (置位优先于 W1C; 组 2 是 reg_wrap 本体)
    //--------------------------------------------------------------------------
    logic [1:0]  cap_r;                       // u_cap rdata
    logic        cap_w1c;
-   assign cap_w1c = apb_wr && (wsel == 3'd2);
+   assign cap_w1c = apb_wr && range_ok && (wsel == 3'd2);
    logic [1:0]  cap_nxt;
    assign cap_nxt = ((cap_r & ~(cap_w1c ? apb_pwdata[1:0] : 2'b00))
                      | {l2_fchm_cf_wr, l1_fchm_cf_wr});
@@ -95,7 +103,7 @@ module aon_ctrl_regfile #(
    // CFG_REGST 注错 (key=1010): REG_SELFTEST / PAR_SELFTEST
    //--------------------------------------------------------------------------
    logic        regst_wr;
-   assign regst_wr = apb_wr && (wsel == 3'd4) && (apb_pwdata[3:0] == 4'b1010);
+   assign regst_wr = apb_wr && range_ok && (wsel == 3'd4) && (apb_pwdata[3:0] == 4'b1010);
    logic [3:0]  regsel;
    assign regsel = apb_pwdata[11:8];
    logic        reg_selftest;
@@ -104,9 +112,9 @@ module aon_ctrl_regfile #(
    assign selftest_pls = regst_wr && apb_pwdata[5];
 
    logic        st_l1_key;
-   assign st_l1_key = reg_selftest && (regsel == 4'd0);
+   assign st_l1_key  = reg_selftest && (regsel == 4'd0);
    logic        st_l2_key;
-   assign st_l2_key = reg_selftest && (regsel == 4'd1);
+   assign st_l2_key  = reg_selftest && (regsel == 4'd1);
    logic        st_cap_key;
    assign st_cap_key = reg_selftest && (regsel == 4'd2);
 
@@ -201,14 +209,14 @@ module aon_ctrl_regfile #(
    );
 
    //--------------------------------------------------------------------------
-   // prdata 组合读出 (零等待; 未选中/越界读 0)
+   // prdata 组合读出 (零等待; 未选中/越界读 0 —— 越界含 0x20 起的低地址别名)
    //--------------------------------------------------------------------------
    always_comb begin : rd
       apb_prdata = 32'b0;
       if (apb_psel && apb_penable && !apb_pwrite) begin
          if (id_sel) begin
             apb_prdata = ID_VAL;
-         end else begin
+         end else if (range_ok) begin
             case (wsel)
                3'd0: begin
                   apb_prdata = {{(32-ECW){1'b0}}, l1_err_r};

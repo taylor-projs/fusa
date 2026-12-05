@@ -339,7 +339,11 @@ def tgl_family(scope, sig, dom):
                 return const_if(bits is not None and min(bits) >= 13
                                 and max(bits) <= 17, "SIDE_GEN_HALF")
     if mod == "edc_top":
-        if base in ("sta_err_r", "sta_fault_r", "sta_parc_r", "sta_rail_r"):
+        # 2026-12-05: sta_*_w 由 [NUM_CORE-1:0] 改宽到 32 位 (与 reg_wrap 的 W=32
+        # 端口同宽, 修 SoC 综合的端口位宽报错); 高位是显式零填充
+        # {{32-NUM_CORE{1'b0}}, ...}, 与 sta_*_r 的零扩展同族同判据.
+        if base in ("sta_err_r", "sta_fault_r", "sta_parc_r", "sta_rail_r",
+                    "sta_err_w", "sta_fault_w", "sta_parc_w", "sta_rail_w"):
             return const_if(bits is not None and min(bits) >= 2
                             and max(bits) <= 31, "NUM_CORE_ZERO_EXT")
         if base == "sta_par_rb":

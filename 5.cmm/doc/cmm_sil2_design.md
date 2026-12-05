@@ -5,6 +5,12 @@ X7A MCU System / TR4 / MCUSys / FuSa. Successor of the legacy single-channel
 mbus configuration, parameterized channel count, dual-rail counters,
 register parity, fault injection and config-path hang monitoring.
 
+> **2026-12-04 synthesis-lint fix (no functional change)**: in `cmm_regfile.sv` the
+> four channel-index expressions `cword / 3`, `cword % 3` (and their `q_` twins) used
+> an unsized constant — 32-bit RHS against a 5/2-bit LHS, reported as a width mismatch
+> by a strict synthesis/lint flow. Now `5'(cword / 6'd3)` and `2'(cword % 6'd3)`;
+> same values (quotient <= 21, remainder <= 2). Regression: ALL 377 CHECKS PASSED.
+
 ## 1. Features
 
 - **N_DUT parameterized** clocks under test (1..16, e.g. 5 or 16 by parameter).

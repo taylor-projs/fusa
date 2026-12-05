@@ -90,7 +90,7 @@ module audio_sram_core #(
       begin
          inj_mask = '0;
          if ((pos >= 7'd1) && (pos <= 7'd33)) begin
-            inj_mask[pos - 7'd1] = 1'b1;
+            inj_mask[6'(pos) - 6'd1] = 1'b1;   // 守卫内 pos<=33: 显式 6b 索引 (lint)
          end
       end
    endfunction

@@ -10,7 +10,8 @@ run_one() {
    MODE="$1"
    TAG="$2"
    PV="$3"
-   PROTO_TAG="$TAG" PROTO_PV="$PV" bash run_vcs.sh "$MODE" > "obj_vcs/${MODE}_$TAG.log" 2>&1
+   # FUSA_SYN_CHECK=0: 6 路并行, Verilator 门禁只在单跑时做 (主编译那次)
+   FUSA_SYN_CHECK=0 PROTO_TAG="$TAG" PROTO_PV="$PV" bash run_vcs.sh "$MODE" > "obj_vcs/${MODE}_$TAG.log" 2>&1
    echo "$?" > "obj_vcs/${MODE}_$TAG.rc"
 }
 

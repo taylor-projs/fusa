@@ -177,7 +177,7 @@ module int_prot_core #(
    logic [NUM_INT-1:0] chk_changed;
    logic [NUM_INT-1:0] change_cnt_error;
    logic [NUM_INT-1:0] diff_cnt_error;
-   logic [NUM_INT-1:0] cnt_par_err;
+   // (cnt_par_err: ANSI 输出端口已声明; 体内重复声明 2026-12-04 删除, LRM 不允许)
 
    always_comb begin : err_detect
       logic [NUM_INT-1:0] spi_edge;

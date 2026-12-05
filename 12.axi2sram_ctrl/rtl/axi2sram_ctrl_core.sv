@@ -209,11 +209,14 @@ module axi2sram_ctrl_core #(
          if (burst == 2'b10) begin
             c    = (unsigned'(len) + 1) * n;
             base = al & ~(c - 1);
-            a    = base + (((al - base) + b * n) % c);
+            // WRAP 的 (len+1) 按 AXI 规范恒为 2/4/8/16, 故 c = (len+1)·n 是 2 的幂,
+            // 取模等价于按位与。不写 "% c": 可变除数会综合出一个除法器挂在
+            // 地址通路上 (tools/lint/syn_lint.py 规则 SYN12 的首个真实命中)。
+            a    = base + (((al - base) + b * n) & (c - 1));
          end else if (burst == 2'b00) begin
-            a    = a0;
+            a    = 32'(a0);        // FIXED: 每拍同址 (显式零扩展)
          end else if (b == 8'd0) begin
-            a    = a0;
+            a    = 32'(a0);        // INCR 首拍 = 起始地址 (显式零扩展)
          end else begin
             a    = al + b * n;
          end
@@ -616,6 +619,9 @@ module axi2sram_ctrl_core #(
       last_fire  = 1'b0;
       resp_eff   = RESP_OKAY;
       poison_eff = 1'b0;
+      // row_a 仅在 S_RD 分支"先赋值后使用"; 给默认值, 使组合块每条路径都对
+      // 它赋值 (否则综合/lint 工具按"推演锁存"告警)
+      row_a      = {LAW+5{1'b0}};
       take_cmd   = 1'b0;
       rs_push    = 1'b0;
       rs_last    = 1'b0;
@@ -1026,7 +1032,7 @@ module axi2sram_ctrl_core #(
          v.sn_cmd = cmd_q[31:0];
       end
       if ((take_w && wskip_bad) && !(r.dp_fault || dp_set)) begin
-         v.sn_w = {cur_wl, eff_line};
+         v.sn_w = 16'({cur_wl, eff_line});   // {wlast, 行} 零扩展到 16b
       end
 
       // ---- v4.0 毒化响应收口: 当前命令完成拍 B 强制 SLVERR ----

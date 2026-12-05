@@ -1,5 +1,15 @@
 # NIC AXI4 总线 EDC 保护设计说明
 
+> **2026-12-04 综合 lint 修复 (逻辑不变)**: `rtl/edc_top.sv` 四个 sticky 寄存器
+> (STA_ERR / STA_FAULT / STA_PARCORE / STA_RAIL) 的次态信号 `sta_*_w` 原声明为
+> `[NUM_CORE-1:0]`，而 `reg_wrap` 端口与赋值表达式都是 32 位 —— 端口位宽不匹配，
+> SoC 物理综合按错误报出 (`Incompatible width for port 'wdata'`，实例
+> `u_w_sta_err/u_w_sta_fault/u_w_sta_parc/u_w_sta_rail`，NUM_CORE=12 时 12 位对
+> 32 位)。改为 32 位声明，并按原逻辑的等效形式书写：低位做"保持 & ~W1C |
+> 新事件"，高位显式恒 0 (原写法靠截断 + 零扩展得到同样结果)。VCS 对此只给
+> `Warning-[PCWM-W]`，仿真一直正确。回归: tb_edc_top 617 / tb_edc_side 529 /
+> tb_edc_dw 756+472 checks 全 PASS。
+
 ## 1. 概述
 
 本设计在 NIC 的每一条 AXI4 端口上插入一套 **EDC 生成 + 检查** 保护单元，

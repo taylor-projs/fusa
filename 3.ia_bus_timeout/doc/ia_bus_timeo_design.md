@@ -2,7 +2,11 @@
 
 **模块族**: `ia_bus_timeo_mon` (监控核, 纯观测 tap) / `ia_bus_timeo_regfile` (SCM 寄存器面, mbus leaf, CDC 内置) / `ia_bus_timeo_core` (前两者打包的单口叶端 IP) / `ia_bus_timeo_top` (全系统 fault 聚合器)
 **参考**: TI Hercules RM57Lx TRM SPNU562A ch.3 SCM / ch.4.3.5; Safety Manual SPNU575 5.11.9; ARM AXI4 (AMBA 4); IEC 61508:2010 SIL2
-**文档版本**: v1.1 (2026-12-03) —— mbus 偏移译码修复: 范围检查覆盖 `addr[7:2]`, 0x2C..0xFB 整段为保留空洞 (修前 `addr[7:6]` 不受检, 0x40/0x80/0xC0 起的偏移镜像到低地址寄存器; 详见寄存器分册 v1.5 与 §5 表后说明)
+**文档版本**: v1.2 (2026-12-04) —— 综合 lint 修复 (逻辑不变): `ia_bus_timeo_top` 四个
+sticky 寄存器的次态信号 `sta_*_w` 由 `[NUM_CORE-1:0]` 改为 32 位声明 —— 与 `reg_wrap`
+端口/赋值表达式一致 (端口位宽不匹配; SoC 物理综合对同款的 `edc_top` 按错误报出);
+低位运算、高位显式 0, 等效于原写法。回归 TB PASS。
+**前版**: v1.1 (2026-12-03) —— mbus 偏移译码修复: 范围检查覆盖 `addr[7:2]`, 0x2C..0xFB 整段为保留空洞 (修前 `addr[7:6]` 不受检, 0x40/0x80/0xC0 起的偏移镜像到低地址寄存器; 详见寄存器分册 v1.5 与 §5 表后说明)
 **前版**: v1.0 (2026-11-13) —— 首版统一设计文档 (此前仅有寄存器/覆盖率两份分册)
 **关联文档**: [ia_bus_timeo_regfile.md](ia_bus_timeo_regfile.md) (寄存器逐条详解 v1.5) / [ia_bus_timeo_cov_sil2.md](ia_bus_timeo_cov_sil2.md) (覆盖率与 SIL2 分析)
 

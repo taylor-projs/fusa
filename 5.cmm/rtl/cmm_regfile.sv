@@ -213,10 +213,10 @@ module cmm_regfile #(
 
     localparam int HCW = $clog2(HANG_TO+1);        // hang watchdog width
     localparam int WCW = $clog2(WIN_ALIVE_MAX+1);  // stale watchdog width
-    localparam [5:0]     CH_WORDS   = 3*N_DUT;
-    localparam [HCW-1:0] HANG_LAST  = HANG_TO-1;
-    localparam [WCW-1:0] STALE_LAST = WIN_ALIVE_MAX-1;
-    localparam [7:0]     ND8        = N_DUT;
+    localparam [5:0]     CH_WORDS   = 6'(3*N_DUT);                // 显式定宽 (lint)
+    localparam [HCW-1:0] HANG_LAST  = HCW'(HANG_TO-1);            // 同上
+    localparam [WCW-1:0] STALE_LAST = WCW'(WIN_ALIVE_MAX-1);      // 同上
+    localparam [7:0]     ND8        = 8'(N_DUT);                  // 同上
 
     //=========================================================================
     // 寄存器记录 (GRLIB two-process: r = 现态, rin = 输入, v = 次态)
@@ -293,9 +293,9 @@ module cmm_regfile #(
     logic ch_hit;
     assign ch_hit = (off >= OFF_CHBASE) && (cword < CH_WORDS);
     logic [4:0] ch_idx;
-    assign ch_idx = cword / 3;
+    assign ch_idx = 5'(cword / 6'd3);
     logic [1:0] ch_sub;
-    assign ch_sub = cword % 3;                  // 0=LO 1=HI 2=DEAD
+    assign ch_sub = 2'(cword % 6'd3);           // 0=LO 1=HI 2=DEAD
 
     logic key_ok;
     assign key_ok = (wdata[31:28] == WKEY);
@@ -1005,9 +1005,9 @@ module cmm_regfile #(
     logic q_chhit;
     assign q_chhit = (q_off >= OFF_CHBASE) && (q_cword < CH_WORDS);
     logic [4:0] q_chidx;
-    assign q_chidx = q_cword / 3;
+    assign q_chidx = 5'(q_cword / 6'd3);
     logic [1:0] q_chsub;
-    assign q_chsub = q_cword % 3;
+    assign q_chsub = 2'(q_cword % 6'd3);
     logic q_key;
     assign q_key = (r_mb.wdata_q[31:28] == WKEY);
 

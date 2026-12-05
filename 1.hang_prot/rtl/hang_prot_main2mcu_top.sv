@@ -277,6 +277,7 @@ module hang_prot_main2mcu_top #(
         .r2r_w1c           (r2r_w1c           ),
         .fu_w1c            (fu_w1c            ),
         .qsr_rel           (qsr_rel           ),
+        .sl_sw_rst_on      (),                 // 入向无 recover 单元: 显式空连接
 
         .r2a_err_status(r2a_err_status),
         .r2r_err_status(r2r_err_status),

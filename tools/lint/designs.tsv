@@ -1,0 +1,20 @@
+# designs.tsv — syn_lint.py / syn_check.py 使用的设计清单 (tab 分隔, # 为注释)
+#
+#   列 1  key        设计关键字 (run_vcs.sh / syn_check.py 参数)
+#   列 2  repo       fusa 根下的目录 (rtl/filelist.f 必须存在: 嵌套引用公共单元)
+#   列 3  tops       可综合顶层模块, 多个用 | 分隔
+#
+# 行为宏模型 (rtl/*_macro.sv) 由 syn_check.py 自动换成 stubs/ 里的同端口空壳;
+# sim/ 下的 TB 不在检查范围。
+hang_prot	1.hang_prot	hang_prot_mcu2main_top|hang_prot_main2mcu_top
+parity	2.parity	edc_core|edc_top
+ia	3.ia_bus_timeout	ia_bus_timeo_core|ia_bus_timeo_top
+cmm	5.cmm	cmm_top
+apb2mbus	6.apb2mbus	apb2mbus
+reset_checker	8.reset_checker	reset_checker_top
+int_prot	9.int_prot	int_prot_top
+dup_ctrl	10.dup_ctrl	dup_ctrl_top
+audio_sram	11.audio_sram	audio_sram_top
+axi2sram_ctrl	12.axi2sram_ctrl	axi2sram_ctrl_top
+aon_ctrl	13.aon_ctrl	aon_ctrl_top
+common	common_modules	sync_dff|sync_2dff|fusa_rst_sync|reg_wrap

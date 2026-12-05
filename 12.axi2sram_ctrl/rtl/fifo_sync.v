@@ -21,7 +21,10 @@ wire rd ;
 integer i;
 
 wire [M:0] wptr_ns     = wptr + wr;
-wire [M:0] wptr_ns_pls = wptr_ns + 1;
+// 2026-12-04: unsized "+ 1" made the RHS 32-bit against the (M+1)-bit LHS
+// (width-mismatch lint, a strict synthesis flow reports it); sized constant,
+// same value (M+1-bit modular add).
+wire [M:0] wptr_ns_pls = wptr_ns + 1'b1;
 always @( posedge clk or negedge rst_n ) begin
 if( !rst_n ) begin
   wptr <= {M+1{1'b0}};

@@ -8,9 +8,12 @@
 //   单时钟域 (apb_clk) APB3 从端。L1/L2 FCHM 在 cf_wr 有效拍把 err_code
 //   锁存进 u_aon_ctrl_regfile 的奇偶保护只读状态寄存器, SW 经 APB3 读回,
 //   捕获事件置粘滞 STA_CAP (W1C 清)。全部寄存器 / 奇偶 / 粘滞收编在
-//   u_aon_ctrl_regfile 内, 本模块只剩端口壳 + regfile 例化。
+//   u_aon_ctrl_regfile 内, 本模块只剩端口壳 + 复位同步 + regfile 例化。
 //
-//   复位: apb_rstn 异步低有效, 单时钟域直接使用不做同步 (规则 26)。
+//   复位 (规则 26): npor (AON 上电复位, 异步低有效) 经 u_apb_rst
+//   (fusa_rst_sync) 同步释放后给 regfile —— 复位同步收编在设计 top,
+//   下层只吃同步后的复位。scan_mode 逐层拉到 top 旁路同步链 (规则 19 DFT)。
+//   单时钟域, 只此一条复位通路 (无双域设计的引擎/寄存器面两条通路之分)。
 //
 //   ESM 双轨 (apb_clk 域): reg_par_fault/_n = 寄存器奇偶错 (PERR 组)。
 // ============================================================================
@@ -19,7 +22,8 @@ module aon_ctrl_top #(
    parameter integer IDX = 0      // 实例号
 )(
    input  logic            apb_clk,      // APB 时钟 (单域)
-   input  logic            npor,     // 异步低有效
+   input  logic            npor,         // AON 上电复位, 异步低有效 (top 同步)
+   input  logic            scan_mode,    // DFT: apb 域复位同步器旁路
 
    // ---------------- APB3 从端 ----------------
    input  logic [7:0]      apb_paddr,
@@ -42,17 +46,21 @@ module aon_ctrl_top #(
 );
 
    //--------------------------------------------------------------------------
-   // 捕获寄存器文件 (唯一模块: 存储 + 偶校验 + 捕获粘滞 + ID)
+   // apb 域复位同步 (规则 26): npor 同步到 apb_clk -> apb_rstn, 给 regfile。
+   //   fusa_rst_sync: 异步断言 / 2 级同步释放, 复位期间输出 0 (规则 28)。
    //--------------------------------------------------------------------------
+   logic apb_rstn;   // apb 域同步后复位 (fusa_rst_sync 输出, 给 regfile)
 
-   // reset sync
-   fusa_rst_sync u_axi_rst (
+   fusa_rst_sync u_apb_rst (
       .clk      (apb_clk   ),
       .rstn     (npor      ),
       .scan_mode(scan_mode ),
       .rstn_s   (apb_rstn  )
    );
 
+   //--------------------------------------------------------------------------
+   // 捕获寄存器文件 (唯一模块: 存储 + 偶校验 + 捕获粘滞 + ID)
+   //--------------------------------------------------------------------------
    aon_ctrl_regfile #(
       .ECW(ECW),
       .IDX(IDX)

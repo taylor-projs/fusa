@@ -1,0 +1,16 @@
+# waivers.tsv — syn_check.py (Verilator) 的登记豁免 (tab 分隔, # 为注释)
+#
+#   列 1  key    设计关键字 / 仓目录 / * (全部)
+#   列 2  tag    Verilator 标签, 如 WIDTHTRUNC
+#   列 3  file   文件路径的正则片段
+#   列 4  msg    告警消息的正则片段 (按消息而不是行号登记: 行号会随编辑漂移)
+#   列 5  why    为什么可以豁免 —— 必须写清楚, 而且只放过一个具体位置
+#
+# 豁免不是关掉整类检查: 每条只放过一个具体位置 (key+tag+file+msg 四项都要
+# 命中)。新增豁免前先确认它真的无害; 能用等价改写消掉的就不要豁免。位置
+# 落在 translate_off 区域内的发现不需要登记 (脚本自动豁免并列出) —— 但若
+# 告警自身报在区域之外 (如 SYNCASYNCNET 报在信号声明处), 仍需在这里登记。
+# 长期不命中的豁免应当删除 (syn_check 会把它列出来)。
+#
+hang_prot	SYNCASYNCNET	hang_prot_(mcu2main|main2mcu)_top\.sv	aclk_rstn	同步用法在 hang_prot_wskid.sv 的 synopsys translate_off 仿真监视块内 ($error 打印, 综合流程先剔除); 该复位在可综合代码里全部是异步复位用法
+hang_prot	WIDTHTRUNC	hang_prot_wskid\.sv	Bit extraction of var\[15:0\] requires 4 bit index	ridx 是节拍计数器 (FC_W=5b, 需能数到 WSKID_BEATS=16), 数组 16 深; 访问均受 slot 状态守卫, 索引恒在范围内。截位会让 corrupted 计数把 16 别名成 0, 不等价, 故保留

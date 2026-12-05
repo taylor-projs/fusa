@@ -776,7 +776,7 @@ module edc_regfile #(
       st  = 0;
       sub = 0;
       if (pos_range) begin
-         st  = (addr[7:0] - 8'h10) >> 3;
+         st  = 32'((addr[7:0] - 8'h10) >> 3);   // 位索引 → 字索引 (显式零扩展)
          sub = ((addr[7:0] - 8'h10) >> 2) & 1;
       end
       // CFG_INJ_POS 下一拍: 保持 + 写片覆盖

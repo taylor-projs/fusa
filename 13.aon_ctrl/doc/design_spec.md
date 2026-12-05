@@ -15,15 +15,36 @@
 
 | 模块 | 说明 |
 |---|---|
-| `aon_ctrl_top` | 集成顶层（薄壳）：APB3 从端 + FCHM 捕获输入 + ESM 双轨，只例化 regfile |
+| `aon_ctrl_top` | 集成顶层（薄壳）：APB3 从端 + FCHM 捕获输入 + ESM 双轨；复位同步 `u_apb_rst` + regfile 例化 |
 | `aon_ctrl_regfile` | 寄存器文件：APB3 译码 + 捕获 + 奇偶保护（`reg_wrap`）+ ID |
 
-单时钟域（`apb_clk`），无 CDC、无复位同步器。公共单元 `reg_wrap` 引用
-`common_modules/rtl/reg_wrap.sv` 单一源（规则 21）。
+单时钟域（`apb_clk`），无 CDC。公共单元 `reg_wrap` / `fusa_rst_sync` 引用
+`common_modules/rtl/` 单一源（规则 21），经 `rtl/filelist.f` 嵌套引用。
+
+### 2.1 端口
+
+| 端口 | 方向 | 说明 |
+|---|---|---|
+| `apb_clk` | in | APB 时钟（单域） |
+| `npor` | in | AON 上电复位，异步低有效；在 IP 内不直接使用，由 top 同步后下发（§6） |
+| `scan_mode` | in | DFT：复位同步器旁路（规则 19，逐层拉到 top） |
+| `apb_paddr[7:0]` / `apb_psel` / `apb_penable` / `apb_pwrite` / `apb_pwdata[31:0]` | in | APB3 从端 |
+| `apb_prdata[31:0]` / `apb_pready` | out | APB3 从端，零等待（`pready` 恒 1） |
+| `l1_fchm_cf_wr` / `l1_fchm_err_code[ECW-1:0]` | in | L1 FCHM 捕获输入 |
+| `l2_fchm_cf_wr` / `l2_fchm_err_code[ECW-1:0]` | in | L2 FCHM 捕获输入 |
+| `reg_par_fault` / `reg_par_fault_n` | out | 寄存器奇偶错双轨（ESM） |
+
+参数：`ECW` = 8（err_code 位宽，l1/l2 同宽）、`IDX` = 0（实例号，ID 低字节）。
 
 ## 3. 寄存器地图
 
 APB3，`paddr[7:0]`，32bit，零等待（`pready=1`）。
+
+**合法地址 = 0x00–0x10 与 0xFC；其余偏移（0x14–0xF8）读 0、写忽略。** 范围检查
+`range_ok = (paddr[7:2] <= 4) || id_sel` 连 `paddr[7:5]` 一起看（2026-12-05 修：
+此前只取 `paddr[4:2]`，0x20 起的偏移会镜像到低地址寄存器 —— 别名写能清 `STA_CAP`、
+清奇偶粘滞、带 key 触发自测注错）。读译码与三条写通路（`STA_CAP` W1C / `STA_PAR`
+W1C / `CFG_REGST`）都带 `range_ok`。
 
 | 偏移 | 名称 | 类型 | 字段 |
 |---|---|---|---|
@@ -67,11 +88,40 @@ SET（规则 11/12 家族标准）。
 
 ## 6. 复位
 
-`apb_rstn` 异步低有效。单时钟域直接使用，不做同步（规则 26，单域设计无
-独立功能域复位需求）。复位后：`L*_ERR_CODE=0`、`STA_CAP=0`、奇偶故障清 0。
+`npor` 是 AON 上电复位，异步低有效，**在 IP 内不直接使用**。top 的 `u_apb_rst`
+（`fusa_rst_sync`，规则 19 / 26）把它同步到 `apb_clk`：异步断言、2 级同步释放，
+复位期间输出 0（规则 28）；同步后的 `apb_rstn` 下发给 regfile，regfile 内不再
+例化复位同步单元。`scan_mode = 1` 时旁路同步链（`npor` 原样直通，断言与释放
+都立即生效），供 DFT 使用。
+
+复位后：`L*_ERR_CODE = 0`、`STA_CAP = 0`、奇偶故障与自测锁存清 0。
+
+单时钟域只有这一条复位通路（没有双域设计"引擎 / 寄存器面"两条通路之分）；
+本设计不在 mbus 上，不适用规则 26 对 `mbus_rstn` 的免同步豁免。
 
 ## 7. ESM 输出
 
 | 信号 | 域 | 语义 |
 |---|---|---|
-| `reg_par_fault/_n` | `apb_clk` | 寄存器奇偶错双轨（`|PERR`），ESM 侧逐拍互补校验 |
+| `reg_par_fault/_n` | `apb_clk` | 寄存器奇偶错双轨（`\|PERR` 或自测锁存），ESM 侧逐拍互补校验 |
+
+## 8. 验证
+
+`sim/run_vcs.sh`（VM，VCS + Verdi）：编译后先过 `tools/lint` 三道门禁（VCS 编译
+日志 lint / 规则型可综合性 / Verilator），再跑 `tb_aon_ctrl`，结果自检。
+
+| 用例 | 内容 |
+|---|---|
+| T0 | 复位极性；`fusa_rst_sync` 的 `scan_mode` 旁路（断言/释放立即生效）与正常模式 2 拍释放；`pready` 零等待 |
+| T1 | ID 读回 |
+| T2 | L1 / L2 `cf_wr` 捕获 `err_code` + 读回；`STA_CAP` 置位 |
+| T3 | `STA_CAP` 粘滞 + W1C |
+| T4 | `reg_wrap` 奇偶注错 → `reg_par_fault` 双轨 + `STA_PAR` PERR0；重写 + W1C 恢复 |
+| T5 | `STA_PAR` W1C 清粘滞 |
+| T6 | `CFG_REGST` REG_SELFTEST keyed 注错；错 key 整写忽略 |
+| T7 | `CFG_REGST` PAR_SELFTEST "有 fault 无源" 签名 |
+| T8 | 地址范围守卫（§3）：别名地址读 0；`STA_CAP` W1C / PERR 与自测锁存的 W1C / REG_SELFTEST / PAR_SELFTEST 的别名写全部忽略；真实地址仍然有效 |
+
+现状（2026-12-05）：**61 checks 全过**，ESM 双轨全程互补。T8 经变异检查：读译码、
+`STA_CAP` W1C、`STA_PAR` W1C、`CFG_REGST` 四处守卫逐个拆掉，均有对应用例失败
+（不是空检查）。

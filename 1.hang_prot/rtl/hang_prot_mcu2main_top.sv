@@ -465,7 +465,9 @@ module hang_prot_mcu2main_top #(
         .s_bresp   (s_bresp   ),
 
         .recover_active(recover_active),
+        .recover_active_n(),           // 互补轨本顶层未使用: 显式空连接
         .recover_done  (recover_done  ),
+        .recover_done_n  (),           // 同上
         .sk_fault      (sk_fault_i    ),
         .sk_fault_n    (sk_fault_n_i  )
     );

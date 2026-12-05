@@ -31,24 +31,28 @@
 
 // ---------------------------------------------------------------------------
 // ecc_math: (266,256) 扩展汉明共享函数 (位置 1..266: 2 的幂 = 汉明位
-// {1..256} 共 9 个, 266 = 总偶位 p, 其余 256 位 = 数据; 与 audio_sram_core /
-// reg_wrap_secded 同一套数学, 码字加宽)
+// {1..256} 共 9 个, 266 = 总偶位 p, 其余 256 位 = 数据; 标准扩展汉明
+// SECDED 码字按 256bit 行宽加宽, 纠 1 位 / 检 2 位)
 // ---------------------------------------------------------------------------
 package ecc_math;
 
-   // 数据位 i (0..255) 的汉明位置 (1..265)
-   function automatic int hpos(input int i);
-      int p;
+   // 数据位 i (0..255) 的汉明位置 (1..265), 9bit 向量 (上界 265 < 512)
+   // 2026-12-04: 返回类型由 int 改为 logic [8:0], 内部位置计数同为 9bit ——
+   // 调用处直接使用函数结果: 既不对函数调用做位选/尺寸转换 (老版本 VCS 报
+   // "Select on function call"), 也不对 int 变量做位选, 且赋值/比较两侧位宽
+   // 一致 (无 width-mismatch lint; 严格综合流程会报).
+   function automatic logic [8:0] hpos(input int i);
+      logic [8:0] p;
       int n;
       begin
-         p = 0;
+         p = 9'd0;
          n = -1;
          // 固定上界 for (综合可静态展开; 原 while 依赖 DC 的 while 展开迭代上限)
          // 上界 300 > 最大码字位置 266; n>=i 后 p 保持不变, 与原 while 语义一致
          for (int k = 0; k < 300; k++) begin
             if (n < i) begin
-               p = p + 1;
-               if ((p & (p - 1)) != 0) begin
+               p = p + 9'd1;
+               if ((p & (p - 9'd1)) != 9'd0) begin
                   n = n + 1;
                end
             end
@@ -57,20 +61,13 @@ package ecc_math;
       end
    endfunction
 
-   // 数据位 i 的汉明位置, 9bit 向量形式 (位置上界 266 < 512)
-   // 综合可移植性写法: 函数结果直接赋给定宽变量 —— 既不对函数调用做位选/尺寸
-   // 转换 (老版本 VCS 报 "Select on function call"), 也不对 int 变量做位选.
-   function automatic logic [8:0] hpos9(input int i);
-      hpos9 = hpos(i);
-   endfunction
-
    // 9bit 汉明校验 (数据 → 汉明位异或)
    function automatic logic [8:0] enc_h(input logic [255:0] d);
       begin
          enc_h = '0;
          for (int i = 0; i < 256; i++) begin
             if (d[i]) begin
-               enc_h = enc_h ^ hpos9(i);
+               enc_h = enc_h ^ hpos(i);
             end
          end
       end

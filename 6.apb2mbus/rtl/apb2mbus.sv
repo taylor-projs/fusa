@@ -163,10 +163,10 @@ module apb2mbus #(
 
    // hang 看门狗计数位宽
    localparam integer HCW = (HANG_TO > 1) ? $clog2(HANG_TO+1) : 1;
-   localparam [HCW-1:0] HANG_LAST = HANG_TO-1;
+   localparam [HCW-1:0] HANG_LAST = HCW'(HANG_TO-1);   // 显式定宽 (lint)
    // NP 无符号化 (要求 NP<=255, 0xFF 留给本地面): 供 inst_bad 比较,
    // 避免与有符号 integer 混比
-   localparam logic [8:0]  NP_UB  = NP;
+   localparam logic [8:0]  NP_UB  = 9'(NP);            // 同上
    localparam logic [31:0] LOC_ID = 32'h0000_424D;   // 本地面 ID "BM"
 
    // 参数合法性检查 (elaboration 期一次, 无硬件开销):

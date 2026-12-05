@@ -530,7 +530,8 @@ module hang_prot_regfile #(
     //--------------------------------------------------------------------------
     logic [2:0] swr_ones;
     always_comb begin : swr_dec
-        swr_ones = r_a.swr_q[0] + r_a.swr_q[1] + r_a.swr_q[2] + r_a.swr_q[3];
+        swr_ones = {2'b0, r_a.swr_q[0]} + {2'b0, r_a.swr_q[1]}
+                 + {2'b0, r_a.swr_q[2]} + {2'b0, r_a.swr_q[3]};
     end
     logic swr_on;                       // module-level: TB/断言可观测
     assign swr_on        = (swr_ones >= 3'd2);   // 平局(2)向遏制侧

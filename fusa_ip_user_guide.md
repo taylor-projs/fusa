@@ -1,6 +1,6 @@
 # FuSa IP 用户指南 (fusa_ip_user_guide)
 
-> **生成**: 2026-11-07; 2026-11-08 复核刷新 (dup_ctrl v3 双域 regfile / parity 与 ia 两级独立 IP 架构 + 聚合器 / rpar 读回程奇偶叶端契约); 2026-11-25 增补 audio_sram / axi2sram_ctrl / aon_ctrl; **2026-11-30 对照仓库现状刷新: 删除仓内已不存在的设计 (5.esm 整章 / common_modules 的 reg_wrap_secded / 附录中不存在的 10.tmp、covx.py、空目录 7.l1_fchm), 章号顺延重排, 附录 A 补 14.sysctrl**; **2026-12-04 对照仓库现状刷新**: 五个 mbus 叶端 (hang_prot / ia_bus_timeout / dup_ctrl / audio_sram / axi2sram_ctrl) 的偏移译码修复 (范围检查改比 `addr[7:2]`, 高位偏移不再镜像低地址寄存器 —— 见"通用约定·偏移译码"与各章寄存器节); 第 11 章 axi2sram_ctrl 按 RTL v4.2~v4.6 重写 (上电默认 BYPASS / 硬件不再自动扫片 / ECC 使能 4bit 码字 + INIT_REQ / 新端口 `oc_sram_rdy_o` / CFG_INJ 读回修复); 第 12 章补 aon_ctrl 的译码现状注记; 同日 `mcu_sram_wrapper` 的注错掩码为综合性改写 (`$clog2(pos)` → 常量循环, 接口/寄存器不变)。18 个模块的端口/参数名与 10 个 regfile 头注释的寄存器表已用脚本按名称对照 RTL, 除新增端口外无其它漂移 (位宽/位域未逐项核对)**。内容为 fusa 仓库 11 个交付 RTL IP + common_modules 公共单元的汇总快照。
+> **生成**: 2026-11-07; 2026-11-08 复核刷新 (dup_ctrl v3 双域 regfile / parity 与 ia 两级独立 IP 架构 + 聚合器 / rpar 读回程奇偶叶端契约); 2026-11-25 增补 audio_sram / axi2sram_ctrl / aon_ctrl; **2026-11-30 对照仓库现状刷新: 删除仓内已不存在的设计 (5.esm 整章 / common_modules 的 reg_wrap_secded / 附录中不存在的 10.tmp、covx.py、空目录 7.l1_fchm), 章号顺延重排, 附录 A 补 14.sysctrl**; **2026-12-04 对照仓库现状刷新**: 五个 mbus 叶端 (hang_prot / ia_bus_timeout / dup_ctrl / audio_sram / axi2sram_ctrl) 的偏移译码修复 (范围检查改比 `addr[7:2]`, 高位偏移不再镜像低地址寄存器 —— 见"通用约定·偏移译码"与各章寄存器节); 第 11 章 axi2sram_ctrl 按 RTL v4.2~v4.6 重写 (上电默认 BYPASS / 硬件不再自动扫片 / ECC 使能 4bit 码字 + INIT_REQ / 新端口 `oc_sram_rdy_o` / CFG_INJ 读回修复); 第 12 章补 aon_ctrl 的译码现状注记; 同日 `mcu_sram_wrapper` 的注错掩码为综合性改写 (`$clog2(pos)` → 常量循环, 接口/寄存器不变); 同日**全仓综合 lint 清理** (第 1/2/3/4/7 章各一处 RTL: 端口位宽不匹配 / 无位宽常数 / 重复端口声明, 逻辑函数与接口均不变, 见"通用约定·可综合性")。18 个模块的端口/参数名与 10 个 regfile 头注释的寄存器表已用脚本按名称对照 RTL, 除新增端口外无其它漂移 (位宽/位域未逐项核对)**; **2026-12-05 刷新**: 第 12 章 aon_ctrl 落实复位同步 (top `u_apb_rst`, 新端口 `scan_mode`) 并修复偏移译码 (越界读 0、写忽略); 第 11 章 axi2sram_ctrl 补 WRAP 拍地址改写 (门禁查出, 功能等价); "通用约定·可综合性"补 `tools/lint` 三道门禁**。内容为 fusa 仓库 11 个交付 RTL IP + common_modules 公共单元的汇总快照。
 > **权威性**: 参数/端口以各 IP RTL 端口声明为准, 寄存器以各 regfile RTL 为准; 本文档与源冲突时以源为准。首次汇总发现的各设计 doc/ 过期点共 16 处 (原 18 处中 2 处属已删除的 esm 设计, 随之移除), 已全部按 RTL 修正正文, 清单见附录 B。
 > **章节结构**: 按 IP (目录名) 逐章统计, 每章 = 概述 / 参数 / IO 接口 / 寄存器 / 信息来源 五节。
 
@@ -47,6 +47,7 @@
 - **偏移译码 (2026-12-03 修复)**: 合法偏移 = 各 IP 寄存器总表所列 + ID 0xFC, **其余一律为保留空洞 (读 0 / 写忽略 / 不发起 CDC 命令)**。hang_prot / ia_bus_timeout / dup_ctrl / audio_sram / axi2sram_ctrl 五个 regfile 的范围检查此前只比 `wsel` (`addr[5:2]`; axi2sram 为 `addr[6:2]`), 高位偏移线不参与译码 —— 0x40 / 0x80 / 0xC0 (axi2sram 仅 0x80) 起的偏移会**镜像**到低地址寄存器 (地址线单点翻转可把本应落空洞的访问变成对真实寄存器的写); 现统一为 `range_ok = (addr[7:2] <= 末寄存器偏移>>2) || id_sel`。空洞范围: hang_prot 0x34..0xFB / ia_bus_timeout 0x2C..0xFB / dup_ctrl 与 audio_sram 0x24..0xFB / axi2sram_ctrl 0x40..0xFB。cmm / reset_checker / int_prot 本就按完整 `addr[7:0]` 精确比较、edc 按 `addr[7:2]` 全量 + 范围判断, 无此问题; 13.aon_ctrl (APB3) 为同类结构, 尚未修改 (见第 12 章)。
 - **命令在途奇偶** `par = ^{addr, wr, wdata}`: 每条命令 ce 拍检查 (与实例译码无关); 失配 = APB→mbus 通路在途 1bit 损坏, fail-safe: 写不落任何寄存器 + 读驱 0 + 锁 PERR_CMD。
 - **读回程奇偶** `rpar = ^rdata` (2026-11-08 全仓叶端契约): 叶端**无条件组合驱动** (不做选中/命令门控; 未选中或坏命令时 rdata=0 → rpar=0, 集成侧 OR 网合并天然成立); apb2mbus 桥读命令完成拍比对, 失配 = mbus→APB 回程在途 1bit 损坏 → 该笔 pslverr + `rpar_flt` 粘滞电平双轨送 fchm (2026-11-10 改粘滞, W1C 清)。双翻转 (数据+奇偶同时) 为 parity 极限, 属文档化残余风险。
+- **可综合性 (2026-12-04 全仓 lint 清理后)**: VCS 对"端口位宽不匹配 / 连续赋值位宽不匹配 / 标识符重复声明"只给编译告警 (`PCWM` / `CAWM` / `IPDW`), 严格的综合/lint 流程当错误报。已清理: `edc_top` 与 `ia_bus_timeo_top` 的 sticky 次态信号 `sta_*_w` (原 `[NUM_CORE-1:0]` 对 32 位 wrap 端口, SoC 物理综合报错)、`fifo_sync.v` 与 `cmm_regfile.sv` 的无位宽常数、`int_prot_core` 与 `hang_prot_bdry_in` 的重复端口声明、`mcu_sram_wrapper` 的 `$clog2(pos)`。改 RTL 后建议用 `vcs +lint=all` 做一次编译期全量复查 (开 `+lint=all` 后诊断以 `Lint-[TAG]` 前缀输出)。**门禁 (2026-12-05)**: 上述检查已内建到各仓 `sim/run_vcs.sh` —— 每次编译后自动过 `tools/lint` 三道门禁 (VCS 编译日志 lint: 端口/赋值位宽、重复声明、隐式线、未连引脚 / 规则型可综合性: 非常量 `$clog2`、延时、initial、变量除数等 / Verilator 综合视角: 推演锁存、位宽截断), 任一失败即停、不进仿真; 13.aon_ctrl 与 common_modules 也已接入。门禁建立当天又查出并修掉 axi2sram_ctrl 的 WRAP 地址 `% c` (可变除数 → 按位与) 与 `row_a` 缺默认赋值 (推演锁存)。**同步各仓到 VM 时须带上 `tools/` 目录** (缺了会明确报错停下); 用法、豁免规则与局限见 `tools/lint/README.md`。注意它不能替代真正的综合签核: 工艺映射、时序、SoC 顶层集成处的端口/参数匹配仍要在综合流程里查。
 - **CDC 写纪律**: 跨域配置写经 toggle 握手 (req_t/req_edge/ack_t); 写前轮询 CFG_BUSY == 0, busy 时到达的写被丢弃并置 WR_DROPPED (fail-visible)。
 - **双域寄存器面标准** (rtl-coding-style 规则 23, 样板 `3.ia_bus_timeo_regfile` / `2.parity/edc_regfile` / `10.dup_ctrl/rtl/dup_ctrl_regfile` v3): 凡模块带第二时钟域, regfile 是唯一双域模块 (全部 CDC 收编, top 除复位同步外只剩端口壳); 每个寄存器都是所在域的 reg_wrap (SW 直写面 = mbus 域 image, 功能消费面 = 功能域 shadow, 状态/sticky 放信号源所在域); 一次合法写两域同施 (image 当拍 + 影子经握手); 在途保护 = 写锁存奇偶 lane + 命令奇偶 W=1 wrap; 影子侧对 key/码字复检 (双门); 复位同步见下条规则 26。
 - **复位同步标准** (rtl-coding-style 规则 26): 复位同步一律收编在设计 top, 下层 regfile/core/macro 不再自行例化 `fusa_rst_sync` (`scan_mode` 在 top 旁路)。有独立功能域裸复位的 IP 采用**双 `fusa_rst_sync`**: 功能域裸复位同步后给 core/macro/checker 引擎, `mbus_rstn` 同步到功能域时钟后专门给 regfile 非 mbus 域; 因此功能域单独复位只重启引擎, regfile 配置影子与 sticky 故障保留, sticky 须 W1C 才清 (`mbus_rstn` 全局复位除外)。双路实例为 `1.hang_prot` (`u_aclk_rst`/`u_aclk_reg_rst`)、`2.parity` (`u_axi_rst`/`u_mod_rst`)、`3.ia_bus_timeout` (`u_axi_rst`/`u_axi_reg_rst`)、`11.audio_sram` (`u_sram_rst`/`u_sram_reg_rst`)、`12.axi2sram_ctrl` (`u_axi_rst`/`u_axi_reg_rst`)。`5.cmm`/`10.dup_ctrl` 已删除独立 ref/mod 复位端口, 分别由 `mbus_rstn`/`rstn` 单源经 top 一路 `fusa_rst_sync` 供给功能域 regfile (cmm 还统一复位 core FSM)。
@@ -1868,9 +1869,12 @@ FuSa/ESM 输出 (双轨):
 
 机制: data_q 与偶校验 par_q **同拍整体装载**——数据位或校验位任一单 bit 翻转都失配 (`^data_q != par_q`, 双向 fail-visible); flt 粘滞带反相副本 (SEU 清 0 自愈回置位, 永不静默丢失); flt W1C CPU 优先, 活源下一拍重置; selftest_key 注错只动校验位**永不损坏 data_q** (随写注错 = 新数据奇偶存反; 单独注错 = 翻已存奇偶, 恢复 = 重写该寄存器)。
 
+**验证现状（2026-12-05，VM VCS）**：单元 TB `common_modules/sim/tb_common_cells.sv`（`bash run_vcs.sh`，编译后先过 `tools/lint` 门禁）—— reg_wrap（W=8：复位 / 读写 / 注错 / 双轨自愈）、sync_2dff（2 级、3 级）与 sync_dff（图案打拍对齐）、fusa_rst_sync（释放 / `scan_mode` 旁路 / 功能返回），**83 checks 全过，五项覆盖率 100.00**（排除表为空）。该 TB 由 `tb_reg_wrap_secded` 演变而来：`reg_wrap_secded` 单元已于 2026-11-27 有意删除，其专用用例随之移除，其余四个单元的用例不变。
+
 ### 9.6 信息来源
 
 - `common_modules/rtl/sync_2dff.sv` / `sync_dff.sv` / `fusa_rst_sync.sv` / `reg_wrap.sv` — 各文件头注释 (用途/参数/分支/机制) 与实现, 逐文件转录。
+- `common_modules/sim/tb_common_cells.sv` — 单元 TB (用例清单见文件头)。
 
 ---
 
@@ -2079,7 +2083,7 @@ mbus leaf，`[15:8]`=IDX，`[7:0]`=偏移，32bit。**合法偏移只有 0x00–
 
 PERR 组号（STA_PAR bit = 2+组号）：0=CFG_EN / 1=CFG_INJ1 / 2=CFG_INJ2 / 3=STA_ERR / 4=STA_FAULT / 5=STA_LAT / 6=命令在途奇偶 / 7=在途写锁存奇偶 / 8=CFG_CTRL image + ECC 使能码字影子（同组） / 9=STA_INIT/STA_EXC。
 
-**回归与待办（2026-12-04，VM VCS，工作区真实公共单元）**：主 TB 4324 checks / proto 5 配置 / perf 45036 全 PASS。**综合注意（2026-12-04）**：`mcu_sram_wrapper` 注错掩码的"2 的幂位置 → 汉明位序号"原写 `$clog2(pos)`，参数为运行期变量，SoC 物理综合报 "non constant math functions is not supported for synthesis"；已改为常量边界 for + 常量下标（v4.1 引入，本地流程无综合环节故未暴露）。接口与寄存器不变；**GitHub 上已提交的版本仍是旧写法，需合入本次修改后重新综合**。待办：① 覆盖率排除文件在 v4.2–v4.6 后待重生成（其中 ECC 使能码字尚无单比特纠正注错用例，明细见 `design_spec.md` 覆盖率现状注记）；② 2026-12-01 评审项未改 —— 毒读按坏 len 出拍 / 跨行独占仍 EXOKAY / WSTRB=0 的成功独占写不清监视器 / FSM `st_bad` 为奇偶非 one-hot（多热漏检）。
+**回归与待办（2026-12-04，VM VCS，工作区真实公共单元）**：主 TB 4324 checks / proto 5 配置 / perf 45036 全 PASS。**综合注意（2026-12-04）**：`mcu_sram_wrapper` 注错掩码的"2 的幂位置 → 汉明位序号"原写 `$clog2(pos)`，参数为运行期变量，SoC 物理综合报 "non constant math functions is not supported for synthesis"；已改为常量边界 for + 常量下标（v4.1 引入，本地流程无综合环节故未暴露）。接口与寄存器不变；**GitHub 上已提交的版本仍是旧写法，需合入本次修改后重新综合**。**2026-12-05（`tools/lint` 门禁查出，见"通用约定·可综合性"）**：WRAP 拍地址的 `% c` 改为按位与（除数是运行期变量，会综合出除法器；规范下 c 恒为 2 的幂故等价，穷举 196 万组零差异）；组合块 `row_a` 补默认值（推演锁存告警）。回归同上全 PASS，且带门禁。待办：① 覆盖率排除文件在 v4.2–v4.6 后待重生成（其中 ECC 使能码字尚无单比特纠正注错用例，明细见 `design_spec.md` 覆盖率现状注记）；② 2026-12-01 评审项未改 —— 毒读按坏 len 出拍 / 跨行独占仍 EXOKAY / WSTRB=0 的成功独占写不清监视器 / FSM `st_bad` 为奇偶非 one-hot（多热漏检）。
 
 ### 11.5 信息来源
 
@@ -2093,11 +2097,11 @@ PERR 组号（STA_PAR bit = 2+组号）：0=CFG_EN / 1=CFG_INJ1 / 2=CFG_INJ2 / 3
 
 ### 12.1 概述
 
-aon_ctrl 是 AON (Always-On) 域的 **L1/L2 FCHM (Fault Channel Monitor) 错误码捕获 IP**：单 `apb_clk` 时钟域的 APB3 从端寄存器面，**纯捕获状态面**（无配置寄存器）。L1/L2 FCHM 在 `cf_wr` 有效拍把 `err_code` 锁存进各自只读状态寄存器，SW 经 APB3 读回；捕获事件同时置粘滞 `STA_CAP` 供 SW 轮询（W1C 清）。每个存储寄存器都是 `reg_wrap` 实例（存储 + 偶校验 + 自带粘滞 flt），奇偶故障聚合为 `reg_par_fault/_n` 双轨送 ESM。单域无 CDC、无复位同步器。ID `A0C0_1000`。
+aon_ctrl 是 AON (Always-On) 域的 **L1/L2 FCHM (Fault Channel Monitor) 错误码捕获 IP**：单 `apb_clk` 时钟域的 APB3 从端寄存器面，**纯捕获状态面**（无配置寄存器）。L1/L2 FCHM 在 `cf_wr` 有效拍把 `err_code` 锁存进各自只读状态寄存器，SW 经 APB3 读回；捕获事件同时置粘滞 `STA_CAP` 供 SW 轮询（W1C 清）。每个存储寄存器都是 `reg_wrap` 实例（存储 + 偶校验 + 自带粘滞 flt），奇偶故障聚合为 `reg_par_fault/_n` 双轨送 ESM。单域无 CDC；复位同步在 top（`npor` → `u_apb_rst` → `apb_rstn`）。合法地址 0x00–0x10 与 0xFC，其余读 0、写忽略。ID `A0C0_1000`。
 
 主要子模块（各一句话）：
 
-- `aon_ctrl_top`：集成顶层（薄壳）——APB3 从端 + FCHM 捕获输入 + ESM 双轨，只例化 regfile。
+- `aon_ctrl_top`：集成顶层（薄壳）——APB3 从端 + FCHM 捕获输入 + ESM 双轨；复位同步 `u_apb_rst`（`fusa_rst_sync`）+ regfile 例化。
 - `aon_ctrl_regfile`：寄存器文件——APB3 译码 + 捕获 + 奇偶保护（reg_wrap）+ ID。
 
 ### 12.2 参数 (Parameters)
@@ -2114,7 +2118,8 @@ aon_ctrl 是 AON (Always-On) 域的 **L1/L2 FCHM (Fault Channel Monitor) 错误�
 | 端口 | 方向 | 位宽 | 说明 |
 |---|---|---|---|
 | `apb_clk` | input | 1 | APB 时钟（单域） |
-| `npor` | input | 1 | 异步低有效（regfile 内端口名 `apb_rstn`） |
+| `npor` | input | 1 | AON 上电复位，异步低有效；不在 IP 内直接使用 —— top 的 `u_apb_rst`（`fusa_rst_sync`）同步到 `apb_clk` 后以 `apb_rstn` 给 regfile |
+| `scan_mode` | input | 1 | DFT：复位同步器旁路（`npor` 原样直通，断言/释放立即生效）；2026-12-04 新增 |
 
 APB3 从端：
 
@@ -2155,12 +2160,15 @@ APB3，`paddr[7:0]`，32bit，零等待（`pready=1`）：
 
 PERR 组号（STA_PAR bit = 2+组号）：0=L1_ERR_CODE / 1=L2_ERR_CODE / 2=STA_CAP。PAR_FAULT = PERR0\|PERR1\|PERR2\|自测锁存。
 
-**译码现状（未修复，2026-12-04 记录）**：`wsel = paddr[4:2]`，`paddr[7:5]` 不参与译码 —— 0x20 起的偏移（如 0x2C / 0x30 及其 +0x40 / +0x80 / +0xC0 副本）会**镜像**到 0x00–0x10 的寄存器；仅 ID 为 0xFC 精确译码。与 2026-12-03 修复前的五个 mbus 叶端同类，本 IP 尚未修改。
+**偏移译码（2026-12-05 修）**：合法地址 = 0x00–0x10 与 0xFC；范围检查 `range_ok = (paddr[7:2] <= 4) || id_sel` 连 `paddr[7:5]` 一起看，其余偏移（0x14–0xF8，含 0x20 起的各 +0x20 / +0x40 / +0x80 / +0xC0 别名）**读 0、写忽略**。此前只取 `paddr[4:2]`（与 2026-12-03 修复前的五个 mbus 叶端同类），别名写能清 `STA_CAP`、清 PERR / 自测锁存、带 key 触发注错。TB 的 T8 覆盖别名读与四条写通路，并经变异检查（读译码 / `STA_CAP` W1C / `STA_PAR` W1C / `CFG_REGST` 四处守卫逐个拆掉均有用例失败）。
 
 ### 12.5 信息来源
 
 - `13.aon_ctrl/rtl/aon_ctrl_top.sv` / `aon_ctrl_regfile.sv` — 头注释（寄存器表/架构）与端口声明。
-- `13.aon_ctrl/doc/design_spec.md` — 设计规格（概述/架构/寄存器/捕获语义/奇偶保护/复位）。
+- `13.aon_ctrl/doc/design_spec.md` — 设计规格（概述/架构/寄存器/捕获语义/奇偶保护/复位/验证）。
+- `13.aon_ctrl/sim/tb_aon_ctrl.sv` — 集成 TB（T0–T8：复位与 `scan_mode` 旁路 / ID / 捕获 / `STA_CAP` W1C / 奇偶注错 / keyed 自测 / 地址范围守卫）。
+
+**验证现状（2026-12-05，VM VCS）**：`bash run_vcs.sh` —— 编译后过 `tools/lint` 三道门禁，TB **61 checks 全过**，ESM 双轨全程互补。
 
 ---
 
@@ -2199,7 +2207,9 @@ PERR 组号（STA_PAR bit = 2+组号）：0=L1_ERR_CODE / 1=L2_ERR_CODE / 2=STA_
 
 **2026-11-08 复核刷新记录** (RTL 演进导致的正文更新, 非源文档缺陷): 第 8 章按 dup_ctrl v3 (双域 regfile, 规则 23) 重写 —— 新增 STA_CDC 0x0C / ID 改 5AFE_2002 / PERR 扩 7 组 (在途锁存+命令奇偶) / scan_mode 新端口 / FI 01↔10 直切允许 / STA_ERR W1C 与 PERR3 W1C 分离; 第 2 章按两级架构重写 —— edc_top 改为独立聚合器 leaf (STA_PARCORE/STA_RAIL 等, ID EDC0_2000), edc_core 为单 AXI 口旁路 IP (SIDE 角色), edc_regfile 增 STA_MISC 0xB4 busy/drop 面; 第 3 章同构重写 —— ia_bus_timeo_core (单口两流, ID 4941_0002) + ia_bus_timeo_top 聚合器 (ID 4941_2000); 第 1/3 章复位极性改 rstn (2026-11-07 全仓清仓); 全仓 mbus leaf 增 rpar 读回程奇偶契约 (第 1/2/3/4/6/7/8 章 + 第 5 章桥 rpar 检查与 rpar_evt)。
 
-**2026-12-04 刷新记录** (RTL 演进导致的正文更新, 非源文档缺陷): ① "通用约定"新增"偏移译码"条, 第 1 / 3 / 8 / 10 / 11 章寄存器节补合法偏移与空洞范围 —— 五个 regfile 的 `range_ok` 由只比 `wsel` 改为比较 `addr[7:2]` (2026-12-03); ② 第 11 章 axi2sram_ctrl 按 RTL v4.3~v4.6 更新 (v4.2 轮询仲裁此前已录入): v4.3 上电默认 bypass、v4.4 ECC 使能 4bit 码字 + INIT_REQ 移 [8]、v4.5 硬件不再自动扫片 (全软件规程) + 新端口 `oc_sram_rdy_o` (SRAM 可访问指示, 不作 RV 复位门控)、v4.6 CFG_INJ image 保 pos[8] (读回修复) + 偏移译码修复; ③ 第 12 章 aon_ctrl 补译码现状注记 (同类问题, 未改); ④ 2026-12-04 综合可移植性: axi2sram `mcu_sram_wrapper` 的 `inj_mask` 由 `$clog2(pos)` (运行期变量, SoC 物理综合报错 "non constant math functions") 改为常量循环, 第 11 章补"综合注意"注记 (接口/寄存器不变)。校验手段: 18 个模块的端口/参数名与 10 个 regfile 头注释寄存器表已脚本按名称对照 RTL, 除 `oc_sram_rdy_o` 外无漂移 (位宽/位域未逐项核对)。
+**2026-12-04 刷新记录** (RTL 演进导致的正文更新, 非源文档缺陷): ① "通用约定"新增"偏移译码"条, 第 1 / 3 / 8 / 10 / 11 章寄存器节补合法偏移与空洞范围 —— 五个 regfile 的 `range_ok` 由只比 `wsel` 改为比较 `addr[7:2]` (2026-12-03); ② 第 11 章 axi2sram_ctrl 按 RTL v4.3~v4.6 更新 (v4.2 轮询仲裁此前已录入): v4.3 上电默认 bypass、v4.4 ECC 使能 4bit 码字 + INIT_REQ 移 [8]、v4.5 硬件不再自动扫片 (全软件规程) + 新端口 `oc_sram_rdy_o` (SRAM 可访问指示, 不作 RV 复位门控)、v4.6 CFG_INJ image 保 pos[8] (读回修复) + 偏移译码修复; ③ 第 12 章 aon_ctrl 补译码现状注记 (同类问题, 未改); ④ 2026-12-04 综合可移植性: axi2sram `mcu_sram_wrapper` 的 `inj_mask` 由 `$clog2(pos)` (运行期变量, SoC 物理综合报错 "non constant math functions") 改为常量循环, 第 11 章补"综合注意"注记 (接口/寄存器不变); ⑤ 全仓综合 lint 清理: `edc_top.sv` / `ia_bus_timeo_top.sv` 的 `sta_*_w` 声明宽度 (SoC 综合报端口位宽不匹配) / `fifo_sync.v`、`cmm_regfile.sv` 的无位宽常数 / `int_prot_core.sv`、`hang_prot_bdry_in.sv` 的重复端口声明 / `mcu_sram_wrapper.sv` 的 `hpos` 返回 9 位向量 —— 逻辑函数、接口、寄存器均不变, "通用约定"新增"可综合性"条。校验手段: 18 个模块的端口/参数名与 10 个 regfile 头注释寄存器表已脚本按名称对照 RTL, 除 `oc_sram_rdy_o` 外无漂移 (位宽/位域未逐项核对)。
+
+**2026-12-05 刷新记录** (RTL 演进导致的正文更新, 非源文档缺陷): ① 第 12 章 aon_ctrl: 复位同步在 top 落实 (`u_apb_rst`, 新端口 `scan_mode`, 12.1 / 12.3 / 12.5 随之更新) + 偏移译码修复 (范围检查连 `paddr[7:5]`, 越界读 0 写忽略, 12.4 由"未修复"注记改为现状描述; TB 新增 T8, 61 checks); ② 第 11 章 axi2sram_ctrl: WRAP 拍地址 `% c` 改按位与、组合块 `row_a` 补默认值 (可综合性门禁查出, 功能等价, 接口/寄存器不变); ③ "通用约定·可综合性"补 `tools/lint` 三道门禁 (已接入全部 13 个 `run_vcs.sh`, 全仓回归全绿); ④ 第 9 章 common_modules: `reg_wrap_secded` 已有意删除 (11-27), 单元 TB 去掉 secded 用例并改名 `tb_common_cells.sv` (其余四个单元的用例不变)。校验手段同上 (名称级对照, 位宽/位域未逐项核对)。
 
 ---
 

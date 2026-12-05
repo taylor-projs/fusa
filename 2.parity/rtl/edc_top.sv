@@ -213,7 +213,7 @@ module edc_top #(
    logic [3:0]  esmtst_r;
    logic cmd_r;
    logic flt_err, flt_flt, flt_cmd, flt_parc, flt_rail, flt_esmtst;
-   logic [NUM_CORE-1:0] sta_err_w, sta_fault_w, sta_parc_w, sta_rail_w;
+   logic [31:0] sta_err_w, sta_fault_w, sta_parc_w, sta_rail_w;   // W=32 wrap; 2026-12-04 由 [NUM_CORE-1:0] 改宽 (端口位宽不匹配, 逻辑不变)
    logic sta_err_wr, sta_fault_wr, sta_parc_wr, sta_rail_wr, cmd_wr, cmd_w;
    logic [3:0]  esmtst_w;
    logic        esmtst_wr;
@@ -223,23 +223,23 @@ module edc_top #(
    // 翻转后只有重写才能复原 (flt_w1c 清了 flt, 残余 par_err 下一拍
    // 又置回) —— 与 u_w_cmd "自身 W1C 位即重写" 同语义, PERR W1C
    // 单笔即完成 flt 清除 + 奇偶复原 (2026-11-09 对齐 ia_bus_timeo_top)
-   assign sta_err_w  = (sta_err_r & ~{{32-NUM_CORE{1'b0}}, staerr_w1c})
-                     | {{32-NUM_CORE{1'b0}}, core_err_i};
+   assign sta_err_w  = {{32-NUM_CORE{1'b0}},
+                        (sta_err_r[NUM_CORE-1:0] & ~staerr_w1c) | core_err_i};
    assign sta_err_wr = (|staerr_w1c) || (|core_err_i)
                      || (perr_w1c && wdata[2]);
 
-   assign sta_fault_w  = (sta_fault_r & ~{{32-NUM_CORE{1'b0}}, staflt_w1c})
-                       | {{32-NUM_CORE{1'b0}}, core_fault_i};
+   assign sta_fault_w  = {{32-NUM_CORE{1'b0}},
+                          (sta_fault_r[NUM_CORE-1:0] & ~staflt_w1c) | core_fault_i};
    assign sta_fault_wr = (|staflt_w1c) || (|core_fault_i)
                        || (perr_w1c && wdata[3]);
 
-   assign sta_parc_w  = (sta_parc_r & ~{{32-NUM_CORE{1'b0}}, staparc_w1c})
-                      | {{32-NUM_CORE{1'b0}}, core_par_i};
+   assign sta_parc_w  = {{32-NUM_CORE{1'b0}},
+                         (sta_parc_r[NUM_CORE-1:0] & ~staparc_w1c) | core_par_i};
    assign sta_parc_wr = (|staparc_w1c) || (|core_par_i)
                      || (perr_w1c && wdata[5]);
 
-   assign sta_rail_w  = (sta_rail_r & ~{{32-NUM_CORE{1'b0}}, stairail_w1c})
-                      | {{32-NUM_CORE{1'b0}}, rail_viol};
+   assign sta_rail_w  = {{32-NUM_CORE{1'b0}},
+                         (sta_rail_r[NUM_CORE-1:0] & ~stairail_w1c) | rail_viol};
    assign sta_rail_wr = (|stairail_w1c) || (|rail_viol)
                      || (perr_w1c && wdata[6]);
 

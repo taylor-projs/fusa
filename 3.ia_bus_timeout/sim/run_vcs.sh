@@ -7,6 +7,18 @@
 set -e
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+# 编译期门禁 (fusa 根 tools/lint/): 位宽/声明类 lint + 可综合性检查, 见 tools/lint/README.md
+# 每次 vcs 编译后 run_gate <设计关键字> <compile.log>; tools/ 没同步过来时明确报错, 不悄悄跳过
+LINT="$(cd "$(dirname "$0")/../../tools/lint" 2>/dev/null && pwd)" || LINT=""
+run_gate () {
+   [ "${FUSA_LINT:-1}" = "0" ] && return 0
+   if [ ! -f "$LINT/gate.sh" ]; then
+      echo "ERROR: tools/lint/gate.sh 不存在 —— 门禁脚本缺失。把 fusa 根的 tools/ 目录一并同步过来 "
+           "(见 tools/lint/README.md); 临时跳过: FUSA_LINT=0"
+      return 1
+   fi
+   bash "$LINT/gate.sh" "$@"
+}
 # 产物在 ./obj_vcs (要求位于 VM 本地文件系统).
 # 注意: 若从 VMware 共享目录(hgfs)直接跑, hgfs 不支持符号链接,
 # VCS 链接会报 "ln: Operation not supported"; 那种场景用 VCS_OUT=/本地路径 覆盖
@@ -60,7 +72,7 @@ fi
 echo "== vcs compile (with coverage) =="
 rm -rf "$OUT/simv.vdb"   # 清旧库; 编译期重建 design/shape, 运行期追加 testdata
 # -P ... 链接 Verdi FSDB dumper PLI ($fsdbDumpvars 需要)
-vcs -full64 -sverilog +define+DG_SIM +define+HW_VP +v2k \
+vcs -full64 -sverilog +define+DG_SIM +define+HW_VP +lint=PCWM,TFIPC,IWU,CAWM-L,WMIA-L +v2k \
     -timescale=1ns/1ps \
     -debug_access+all -kdb -lca \
     $CM -cm_hier "$OUT/cov.cfg" -cm_dir "$OUT/simv.vdb" \
@@ -70,6 +82,9 @@ vcs -full64 -sverilog +define+DG_SIM +define+HW_VP +v2k \
     -f "$OUT/filelist.f" -top $TOP \
     -o "$OUT/simv" -Mdir="$OUT/csrc" \
     -l "$OUT/compile.log"
+
+# ---- 编译期门禁 (tools/lint): 位宽/声明类 lint + 可综合性检查, 失败即停 ----
+run_gate ia "$OUT/compile.log" || exit 1
 
 echo "== simulate (collect coverage) =="
 cd "$OUT"
